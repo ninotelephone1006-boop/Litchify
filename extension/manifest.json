@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Litchify — YouTube sans pub",
+  "version": "1.0.0",
+  "description": "Supprime les publicités du lecteur YouTube intégré (embeds, Litchify) en retirant adPlacements/adSlots/playerAds de la réponse InnerTube. Complément des bloqueurs réseau.",
+  "minimum_chrome_version": "111",
+  "host_permissions": [
+    "*://*.youtube.com/*",
+    "*://*.youtube-nocookie.com/*"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "ads",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.youtube.com/*",
+        "*://*.youtube-nocookie.com/*"
+      ],
+      "all_frames": true,
+      "run_at": "document_start",
+      "world": "MAIN",
+      "js": ["ads-main.js"]
+    }
+  ]
+}

@@ -449,3 +449,70 @@ test('aucune notification / badge de pub dans l’UI', () => {
   assert.match(js, /getVideoUrl/);
   assert.match(js, /noteEnded/);
 });
+
+/* --- Arrière-plan : l'OS bride setInterval, il ne faut pas confondre avec une pub --- */
+const BG_CONFIG = { ...GUARD_CONFIG, freezeAdMs: 1e9, seekLockMs: 1e9, seekLockGraceMs: 1e9, startMissedMs: 1e9 };
+
+test('onglet caché : une horloge figée par le throttling n’est pas prise pour une pub', () => {
+  const g = createGuard(1000);
+  let now = 1000, r;
+  // Le titre démarre normalement, puis l'onglet passe en arrière-plan : plus
+  // qu'un échantillon par seconde et l'horloge n'avance plus.
+  for (let i = 0; i < 30; i++) {
+    now += 80;
+    r = stepGuard(g, sample({ currentTime: 0.05 + i * 0.08 }), now);
+  }
+  assert.equal(r.muted, false);
+  for (let i = 0; i < 20; i++) {
+    now += 2000;
+    r = stepGuard(g, sample({ currentTime: 2.45 }), now, BG_CONFIG);
+  }
+  assert.equal(r.ad, false);
+  assert.equal(r.muted, false);
+  assert.equal(g.adCount, 0);
+});
+
+test('onglet caché : un pré-roll bloqué ne déclenche pas de rechargement', () => {
+  const g = createGuard(1000);
+  let now = 1000, r;
+  for (let i = 0; i < 10; i++) {
+    now += 80;
+    r = stepGuard(g, sample({ currentTime: 0.05 + i * 0.08 }), now);
+  }
+  g.startAt = 90;
+  g.checkPreroll = true;
+  g.reachedStart = false;
+  now += 6000;
+  r = stepGuard(g, sample({ currentTime: 1.2 }), now, BG_CONFIG);
+  assert.equal(r.ad, false);
+  assert.equal(r.action, null);
+});
+
+test('onglet visible : une vraie pub reste détectée malgré la config allégée', () => {
+  const g = createGuard(1000);
+  const r = stepGuard(g, sample({ isAd: true, currentTime: 1 }), 3000, BG_CONFIG);
+  assert.equal(r.ad, true);
+  assert.equal(r.muted, true);
+});
+
+test('anti-pub : démarrage toujours muet, aucun chemin ne rend le son avant vérification', () => {
+  const js = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  // Plus aucun mode « démarrage non muet » (ancien directAudio sur iOS).
+  assert.doesNotMatch(js, /guard\.startMuted\s*=\s*false/);
+  assert.doesNotMatch(js, /startMuted:\s*!directAudio/);
+  assert.match(js, /startMuted:\s*true/);
+  // Le player est créé muet au niveau iframe et le son est coupé au plus tôt.
+  assert.match(js, /mute:1/);
+  assert.match(js, /P\.mute\(\);P\.setVolume\(0\)/);
+  // Accélération des pubs pour les brûler plus vite.
+  assert.match(js, /setPlaybackRate\(wantRate\)/);
+});
+
+test('arrière-plan : wake lock et reprise au retour au premier plan', () => {
+  const js = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  assert.match(js, /navigator\.wakeLock\.request\('screen'\)/);
+  assert.match(js, /addEventListener\('visibilitychange'/);
+  assert.match(js, /resumeAfterHide\(\)/);
+  // Le garde ne s'applique plus avec freezeAdMs/seuil courts quand la page est cachée.
+  assert.match(js, /document\.hidden\?BG_CONFIG:GUARD_CONFIG/);
+});
