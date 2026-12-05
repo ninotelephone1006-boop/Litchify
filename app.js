@@ -41,20 +41,48 @@ const searchOther=async(q,type)=>(await api('search',{part:'snippet',type,maxRes
 const plItems=async id=>vids((await api('playlistItems',{part:'contentDetails',playlistId:id,maxResults:50})).items.map(i=>i.contentDetails.videoId));
 const chanTop=async id=>vids((await api('search',{part:'snippet',type:'video',channelId:id,order:'viewCount',videoEmbeddable:'true',maxResults:25})).items.map(i=>i.id.videoId));
 
-/* ---------- lecteur (YouTube IFrame Player API) ---------- */
-let P,ready=false,Q=[],qi=-1,shuf=false,rep=0,drag=false;
-window.onYouTubeIframeAPIReady=()=>{P=new YT.Player('yt',{width:'100%',height:'100%',playerVars:{playsinline:1,rel:0,origin:location.origin},events:{
+/* ---------- lecteur : moteur YouTube caché, interface 100% Litchify ---------- */
+let P,ready=false,Q=[],qi=-1,shuf=false,rep=0,drag=false,npdrag=false,adMuted=false;
+const setPlayIcons=playing=>{const h=ic(playing?'pause':'play');$('#play').innerHTML=h;const b=$('#npplay');if(b)b.innerHTML=h};
+const setAdUI=on=>{['#adbadge','#npad'].forEach(s=>{const e=$(s);if(e)e.hidden=!on});if(on)toast('Publicité YouTube détectée : son coupé automatiquement')};
+/* Détection de pub : pendant une pub, P.getDuration() renvoie la durée (courte)
+   de la pub, très différente de la durée réelle du titre connue via l'API Data (Q[qi].d). */
+const isAd=()=>{
+  if(!ready||!P||!P.getDuration||!P.getPlayerState)return false;
+  try{if(P.getVideoData?.()?.isAd)return true}catch{}
+  try{
+    const st=P.getPlayerState();if(st!==1&&st!==3)return false;
+    const d=P.getDuration(),exp=Q[qi]?.d;
+    return !!(d&&exp&&d<exp-3&&d<=120);
+  }catch{return false}
+};
+const setAdMuted=on=>{
+  if(on===adMuted)return;adMuted=on;
+  try{if(on)P.mute();else{P.unMute();P.setVolume(+$('#volr').value)}}catch{}
+  setAdUI(on);
+};
+window.onYouTubeIframeAPIReady=()=>{P=new YT.Player('yt',{width:'100%',height:'100%',playerVars:{
+  // Aucune UI YouTube : pas de contrôles, pas de logo plein écran, pas de suggestions, pas de plein écran vidéo
+  controls:0,modestbranding:1,rel:0,showinfo:0,fs:0,iv_load_policy:3,disablekb:1,cc_load_policy:0,playsinline:1,hl:'fr',origin:location.origin
+},events:{
   onReady:()=>{ready=true;P.setVolume(+$('#volr').value);if(Q[qi])P.loadVideoById(Q[qi].id)},
-  onStateChange:e=>{$('#play').innerHTML=ic(e.data===1?'pause':'play');if(e.data===0)rep===2?(P.seekTo(0),P.playVideo()):next(true)},
-  onError:()=>{toast('Vidéo non lisible, titre suivant');next(true)}}})};
+  onStateChange:e=>{
+    setPlayIcons(e.data===1);
+    if(e.data===1&&adMuted&&!isAd())setAdMuted(false);
+    if(e.data===0){setAdMuted(false);rep===2?(P.seekTo(0),P.playVideo()):next(true)}
+  },
+  onError:()=>{if(!Q.length)return;setAdMuted(false);toast('Vidéo non lisible, titre suivant');next(true)}}})};
 document.head.append(Object.assign(document.createElement('script'),{src:'https://www.youtube.com/iframe_api'}));
 const isFav=id=>S.favs.some(x=>x.id===id);
-const favnow=()=>{const t=Q[qi],b=$('#favnow'),on=!!t&&isFav(t.id);b.innerHTML=ic(on?'hearton':'heart');b.classList.toggle('on',on)};
+const favnow=()=>{const t=Q[qi],on=!!t&&isFav(t.id),b=$('#favnow');b.innerHTML=ic(on?'hearton':'heart');b.classList.toggle('on',on);const nb=$('#npfav');if(nb){nb.innerHTML=ic(on?'hearton':'heart');nb.classList.toggle('on',on)}};
 function playList(l,i){if(!l.length)return;Q=l.slice();qi=i;load()}
 function load(){
   const t=Q[qi];if(!t)return;
-  $('#vid').classList.add('on');document.body.classList.add('has');
+  setAdMuted(false);
+  $('#vid').classList.add('on');document.body.classList.add('has'); // #vid reste hors écran : pas de fenêtre YouTube visible
   $('#cov').src=t.th;$('#cov').hidden=false;$('#tt').textContent=t.t;$('#ar').textContent=t.a;document.title=t.t+' · LITCHIFY';
+  const nc=$('#npcov');if(nc){nc.src=t.th;$('#npbgimg').src=t.th;$('#nptt').textContent=t.t;$('#npar').textContent=t.a;$('#npdur').textContent=fmt(t.d);$('#npcur').textContent='0:00';$('#npseek').value=0}
+  $('#seek').value=0;$('#cur').textContent='0:00';$('#dur').textContent=fmt(t.d);setPlayIcons(false);
   if(ready)P.loadVideoById(t.id);
   S.recents=[t,...S.recents.filter(x=>x.id!==t.id)].slice(0,100);save();favnow();
   if('mediaSession' in navigator){navigator.mediaSession.metadata=new MediaMetadata({title:t.t,artist:t.a,artwork:[{src:t.th}]})}
@@ -64,15 +92,41 @@ function next(auto){
   if(shuf&&Q.length>1){let n;do n=Math.random()*Q.length|0;while(n===qi);qi=n}
   else{qi++;if(qi>=Q.length){if(rep===1||!auto)qi=0;else{qi=Q.length-1;return}}}
   load()}
-function prev(){if(!Q.length)return;if(ready&&P.getCurrentTime()>3)return P.seekTo(0);qi=Math.max(0,qi-1);load()}
+function prev(){if(!Q.length)return;if(ready&&!adMuted&&P.getCurrentTime()>3)return P.seekTo(0);qi=Math.max(0,qi-1);load()}
 const toggle=()=>{if(!ready||!Q.length)return;P.getPlayerState()===1?P.pauseVideo():P.playVideo()};
+const openNP=()=>{if(!Q[qi])return;$('#np').hidden=false};
+const closeNP=()=>{$('#np').hidden=true};
 $('#play').onclick=toggle;$('#next').onclick=()=>next();$('#prev').onclick=prev;
-$('#shuf').onclick=e=>{shuf=!shuf;e.currentTarget.classList.toggle('on',shuf)};
-$('#rep').onclick=e=>{rep=(rep+1)%3;e.currentTarget.innerHTML=ic(rep===2?'repeat1':'repeat');e.currentTarget.classList.toggle('on',rep>0)};
-$('#volr').oninput=e=>ready&&P.setVolume(+e.target.value);
+$('#shuf').onclick=e=>{shuf=!shuf;e.currentTarget.classList.toggle('on',shuf);$('#npshuf')?.classList.toggle('on',shuf)};
+$('#rep').onclick=e=>{rep=(rep+1)%3;const h=ic(rep===2?'repeat1':'repeat');e.currentTarget.innerHTML=h;e.currentTarget.classList.toggle('on',rep>0);const b=$('#nprep');if(b){b.innerHTML=h;b.classList.toggle('on',rep>0)}};
+$('#volr').oninput=e=>{const v=+e.target.value;const n=$('#npvolr');if(n)n.value=v;if(ready&&!adMuted)P.setVolume(v)};
 $('#seek').oninput=()=>drag=true;
-$('#seek').onchange=e=>{drag=false;if(ready)P.seekTo(P.getDuration()*e.target.value/100,true)};
-setInterval(()=>{if(!ready||!P.getDuration)return;const d=P.getDuration(),c=P.getCurrentTime();if(!drag){$('#seek').value=d?c/d*100:0;$('#cur').textContent=fmt(c)}$('#dur').textContent=fmt(d)},500);
+$('#seek').onchange=e=>{drag=false;if(ready&&!adMuted)P.seekTo(P.getDuration()*e.target.value/100,true)};
+/* Écran "Lecture en cours" : mêmes commandes que la barre, en grand */
+$('#npplay').onclick=toggle;$('#npnext').onclick=()=>next();$('#npprev').onclick=prev;
+$('#npshuf').onclick=e=>{shuf=!shuf;e.currentTarget.classList.toggle('on',shuf);$('#shuf').classList.toggle('on',shuf)};
+$('#nprep').onclick=e=>{rep=(rep+1)%3;const h=ic(rep===2?'repeat1':'repeat');e.currentTarget.innerHTML=h;e.currentTarget.classList.toggle('on',rep>0);const b=$('#rep');b.innerHTML=h;b.classList.toggle('on',rep>0)};
+$('#npvolr').oninput=e=>{const v=+e.target.value;$('#volr').value=v;if(ready&&!adMuted)P.setVolume(v)};
+$('#npseek').oninput=()=>npdrag=true;
+$('#npseek').onchange=e=>{npdrag=false;if(ready&&!adMuted)P.seekTo(P.getDuration()*e.target.value/100,true)};
+$('#npfav').onclick=()=>{if(Q[qi]){tog(Q[qi]);favnow()}};
+$('#npclose').onclick=closeNP;
+$('#expand').onclick=openNP;$('#cov').onclick=openNP;
+document.querySelector('.now .txt')?.addEventListener('click',openNP);
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!$('#np').hidden)closeNP();
+  if(e.code==='Space'&&Q.length&&!/INPUT|TEXTAREA|BUTTON|A/.test(document.activeElement?.tagName||'')){e.preventDefault();toggle()}
+});
+setInterval(()=>{
+  if(!ready||!P||!P.getDuration)return;
+  try{
+    setAdMuted(isAd()); // coupe le son de la pub, le rend quand le vrai titre commence
+    const t=Q[qi],d=adMuted?(t?.d||0):P.getDuration(),c=adMuted?0:P.getCurrentTime();
+    if(!drag){$('#seek').value=d?c/d*100:0;$('#cur').textContent=adMuted?'Pub…':fmt(c)}
+    $('#dur').textContent=fmt(d||t?.d||0);
+    if(!$('#np').hidden){if(!npdrag)$('#npseek').value=d?c/d*100:0;$('#npcur').textContent=adMuted?'Pub…':fmt(c);$('#npdur').textContent=fmt(d||t?.d||0)}
+  }catch{}
+},250);
 if('mediaSession' in navigator){const m=navigator.mediaSession;[['play',()=>ready&&P.playVideo()],['pause',()=>ready&&P.pauseVideo()],['nexttrack',()=>next()],['previoustrack',prev]].forEach(([a,f])=>{try{m.setActionHandler(a,f)}catch{}})}
 new ResizeObserver(()=>document.documentElement.style.setProperty('--bh',$('#bar').offsetHeight+($('#tabs').offsetHeight||0)+12+'px')).observe($('#bar'));
 
