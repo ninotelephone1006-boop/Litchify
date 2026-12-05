@@ -25,6 +25,7 @@ litchify/
 ├── audio-engine.js   Moteur audio optionnel hors iframe (zéro pub, arrière-plan natif)
 ├── config.js         Clé YouTube, proxy audio optionnel et configuration Firebase
 ├── proxy/            Service Node + yt-dlp qui sert le flux audio (proxy/README.md)
+├── extension/        Extension navigateur qui supprime les pubs (extension/README.md)
 ├── tests/            Tests unitaires du moteur anti-pub, du moteur audio et du proxy
 └── README.md
 ```
@@ -97,6 +98,23 @@ Ensuite :
 - ajouter ce domaine dans Authentication > Paramètres > **Domaines autorisés**.
 
 Netlify, Vercel et GitHub Pages conviennent aussi : déposer le dossier tel quel, puis ajouter le domaine aux mêmes endroits.
+
+## Pourquoi la page ne peut pas bloquer les pubs, et qui peut
+
+Une publicité naît **avant** la lecture, dans la réponse JSON de
+`youtubei/v1/player` (`adPlacements`, `adSlots`, `playerAds`) : le lecteur ne
+fait ensuite que jouer ce qu’on lui annonce. Les bloqueurs gagnent parce qu’ils
+se placent **avant** cette réponse :
+
+| Point de vue | Accès | Conséquence |
+| --- | --- | --- |
+| Page web qui intègre l’iframe | Same-Origin Policy : ni DOM, ni `<video>`, ni requêtes de la frame ; seulement l’API IFrame (play/pause/seek/volume) | On peut **réagir** (muet, 16×, seek), jamais **empêcher** |
+| Extension navigateur | injectée dans la frame (`all_frames`, `world: MAIN`) + `declarative_net_request` | On peut **supprimer** `adPlacements` et bloquer `pagead/` → zéro pub |
+| Proxy / app native | on n’utilise plus le lecteur YouTube | Plus de pub du tout, et lecture écran verrouillé |
+
+D’où les trois briques de ce dépôt : `player-guard.js` (réaction, sans
+installation), `extension/` (suppression réelle, à installer une fois) et
+`proxy/` + `audio-engine.js` (plus de lecteur YouTube du tout).
 
 ## Zéro publicité et vrai arrière-plan : le mode audio (optionnel)
 
