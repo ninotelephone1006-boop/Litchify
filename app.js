@@ -1,4 +1,5 @@
-import {YT_KEY,FIREBASE} from './config.js';
+import {YT_KEY,FIREBASE,AUDIO_PROXY} from './config.js';
+import {createAudioEngine,streamUrl} from './audio-engine.js';
 import {GUARD_CONFIG,createGuard,stepGuard,guardSeek,markReload,resumePosition,noteEnded} from './player-guard.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInAnonymously,GoogleAuthProvider,signInWithPopup,signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
@@ -47,8 +48,15 @@ const YT_HOSTS=['https://www.youtube-nocookie.com','https://www.youtube.com'];
 const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 let P,ready=false,hostIdx=0,hostFallbackTried=false,readyTimer=null;
 let Q=[],qi=-1,shuf=false,rep=0,drag=false,npdrag=false,currentId='';
-let directAudio=isIOS,userPaused=false;
-let guard=createGuard(0,0,{startMuted:!directAudio});
+/* Anti-pub : on démarre TOUJOURS muet, même sur iPhone.
+   L'ancien mode « directAudio » (démarrage non muet sur iOS) laissait passer
+   toutes les pré-rolls avec le son : c'est la cause n°1 des pubs audibles sur
+   téléphone. Le son n'est rendu qu'après vérification par le garde, puis un
+   geste utilisateur si Safari bloque l'unMute asynchrone. */
+let directAudio=false,userPaused=false;
+let guard=createGuard(0,0,{startMuted:true});
+/* Détecteurs neutralisés quand la page est cachée (l'OS bride setInterval). */
+const BG_CONFIG={...GUARD_CONFIG,freezeAdMs:1e9,seekLockMs:1e9,seekLockGraceMs:1e9,startMissedMs:1e9};
 let appliedMute=null,muteCmdAt=0,unmuteAttemptAt=0,unmuteRetries=0,uiTick=0,errStreak=0,loadSeq=0;
 const curVol=()=>+($('#volr')?.value??80);
 /* Diagnostic discret (console uniquement) : ?debug=1 affiche chaque décision du filtre. */
@@ -69,9 +77,12 @@ function applyMute(m,force=false,now=performance.now(),playing=false,fromUser=fa
   if(!ready||!P||typeof P.mute!=='function')return;
   const real=isPlayerMuted();
   if(m){
-    if(force||appliedMute!==true||(real===false&&now-muteCmdAt>=250)){
+    /* Double silence (mute + volume 0) : YouTube peut se dé-muter de l'intérieur
+       de l'iframe pendant une pub (voir ivLyrics PR #129). On re-mute dès que
+       isMuted() repasse à false, sans attendre 250 ms (fuite audible). */
+    if(force||appliedMute!==true||(real===false&&now-muteCmdAt>=80)){
       appliedMute=true;muteCmdAt=now;unmuteAttemptAt=0;unmuteRetries=0;
-      try{P.mute()}catch{}
+      try{P.mute();P.setVolume(0)}catch{}
     }
     return;
   }
@@ -96,11 +107,14 @@ function getLoadedVideoId(vd){
 }
 /* Diagnostic d'activité de l'iframe (cross-origin) : pendant une pub, le rendu
    de l'iframe reste actif même son coupé. On mesure le débit réel de rAF dans
-   l'iframe ; un débit qui s'effondre sous 20 img/s alors que l'API ne signale
+   l'iframe ; un débit qui s'effondre (<8 img/s sur 3 s) alors que l'API ne signale
    rien est un indice de pub. (Sans effet si le navigateur refroidit l'iframe.) */
-let iframeRafCount=0,iframeRafAt=0,iframeBusy=false;
+let iframeRafCount=0,iframeRafAt=0,iframeBusy=false,iframeLowStreak=0;
 function probeIframeActivity(){
   if(!ready)return;
+  /* Onglet caché : le rAF est étranglé par l'OS (0 img/s) même pour la musique.
+     Ne pas en déduire une pub, sinon on coupe la musique en arrière-plan. */
+  if(document.hidden){iframeBusy=false;return}
   const win=P?.getIframe?.()?.contentWindow;
   if(!win||typeof win.requestAnimationFrame!=='function')return;
   if(!iframeRafAt){iframeRafAt=performance.now();iframeRafCount=0;}
@@ -109,7 +123,12 @@ function probeIframeActivity(){
   }catch{}
   const dt=performance.now()-iframeRafAt;
   if(dt>=1000){
-    iframeBusy=iframeRafCount/dt<20;
+    /* Seuil volontairement très bas et confirmé sur 3 fenêtres : un téléphone
+       en économie d'énergie bride le rAF de l'iframe sans qu'il y ait de pub.
+       Un vrai rendu de pub tourne à bien plus de 8 img/s. */
+    const low=iframeRafCount/dt<8;
+    iframeLowStreak=low?iframeLowStreak+1:0;
+    iframeBusy=iframeLowStreak>=3;
     iframeRafCount=0;iframeRafAt=performance.now();
   }
 }
@@ -165,20 +184,28 @@ function settleEnded(seq){
   if(rep===2){guardSeek(guard,0,now,false);try{P.seekTo(0,true);P.playVideo()}catch{}}
   else next(true);
 }
+let lastRate=1;
 function tickGuard(){
   if(!ready||!P||!Q[qi]||typeof P.getDuration!=='function')return;
   probeIframeActivity();
   const s=readSample();if(!s)return;
-  const now=performance.now(),r=stepGuard(guard,s,now);
+  const now=performance.now(),r=stepGuard(guard,s,now,document.hidden?BG_CONFIG:GUARD_CONFIG);
   if(s.state===1){endSeq++;clearTimeout(endTimer)}   // une lecture reprend : ce n'était pas la fin
   if(r.justBlocked)logAd('pub détectée',guard.adKind,'durée lecteur',s.duration.toFixed(1),'durée morceau',(guard.realDur||s.expectedDur||0).toFixed(1));
   if(r.justUnmuted)logAd('musique confirmée, son rétabli', {dur:guard.realDur});
   if(r.verified&&guard.realDur>0)rememberDur(Q[qi],guard.realDur);
   applyMute(r.muted,false,now,s.state===1,false);
+  /* Pendant une pub : on accélère à 16x pour la brûler vite (technique des
+     bloqueurs d'ads), puis on revient à 1x dès la musique confirmée. */
+  const wantRate=r.ad?16:1;
+  if(wantRate!==lastRate&&typeof P.setPlaybackRate==='function'){
+    lastRate=wantRate;try{P.setPlaybackRate(wantRate)}catch{}
+  }
   if(r.action?.type==='seek-end'){
     try{P.seekTo(r.action.to,true)}catch{}
   }else if(r.action?.type==='reload'){
     applyMute(true,true,now,false,false);
+    lastRate=1;try{P.setPlaybackRate(1)}catch{}
     try{P.loadVideoById({videoId:s.expectedId,startSeconds:r.action.start})}catch{}
   }
   setLoading(s.state===3||r.ad||(s.state===1&&r.muted));
@@ -191,6 +218,7 @@ function reloadBypass(){
   endSeq++;clearTimeout(endTimer);
   const now=performance.now(),start=markReload(guard,resumePosition(guard,Q[qi].d),now);
   applyMute(true,true,now,false,false);
+  lastRate=1;try{P.setPlaybackRate(1)}catch{}
   try{P.loadVideoById({videoId:Q[qi].id,startSeconds:start})}catch{}
 }
 function patchIframe(){
@@ -213,15 +241,17 @@ function switchHost(nextIdx){
 function mountPlayer(){
   if(!window.YT?.Player)return;
   clearTimeout(readyTimer);
-  const pv={controls:0,rel:0,fs:0,iv_load_policy:3,disablekb:1,cc_load_policy:0,playsinline:1,hl:'fr'};
+  const pv={controls:0,rel:0,fs:0,iv_load_policy:3,disablekb:1,cc_load_policy:0,playsinline:1,hl:'fr',mute:1};
   if(location.protocol==='http:'||location.protocol==='https:')pv.origin=location.origin;
   const myHost=hostIdx;
   P=new YT.Player('yt',{host:YT_HOSTS[myHost],width:'200',height:'200',playerVars:pv,events:{
     onReady:()=>{
       if(myHost!==hostIdx)return;
       clearTimeout(readyTimer);ready=true;patchIframe();
-      try{P.setVolume(curVol())}catch{}
-      applyMute(guard.muted,true,performance.now(),false,true);
+      /* Démarrage muet au niveau player (mute:1) : aucune pub audible avant
+         même la première vérification du garde. */
+      try{P.mute();P.setVolume(0)}catch{}
+      applyMute(true,true,performance.now(),false,true);
       if(Q[qi]){
         const start=guard.startAt;
         try{P.loadVideoById(start>0?{videoId:Q[qi].id,startSeconds:start}:Q[qi].id)}catch{}
@@ -229,47 +259,15 @@ function mountPlayer(){
     },
     onStateChange:e=>{
       if(myHost!==hostIdx)return;
-      const now=performance.now();
-      // Si le navigateur met en pause juste après un unMute() asynchrone, passer en audio direct au clic
-      if(e.data===2&&!userPaused&&!guard.adActive&&unmuteAttemptAt&&now-unmuteAttemptAt<900){
-        directAudio=true;guard.startMuted=false;guard.muted=false;unmuteAttemptAt=0;setLoading(false);setPlayIcons(false);
-        toast('Appuie sur Lecture pour activer le son');
-        return;
-      }
-      setPlayIcons(e.data===1);
-      if(e.data===2||e.data===-1||e.data===5)setLoading(false);
-      if(e.data===3)setLoading(true);
-      if('mediaSession' in navigator)navigator.mediaSession.playbackState=e.data===1?'playing':'paused';
-      if(e.data===1)errStreak=0;
-      if(e.data===0){
-        if(!Q.length||!guard.sawTransition)return;
-        setLoading(false);
-        // YouTube enchaîne très souvent une pub APRÈS le morceau (post-roll) en
-        // ré-affichant l'état PLAYING : on ne saute donc pas le titre tout de suite.
-        // On attend quelques instants ; si une lecture reprend, ce n'est pas la fin.
-        // Le morceau ne se termine vraiment qu'une fois la pub passée en silence
-        // (voir settleEnded()).
-        noteEnded(guard,now,P.getDuration?.()||Q[qi]?.d||0);
-        markEnded(now);
-        return;
-      }
-      tickGuard();
+      handlePlayerState(e.data);
     },
     onAutoplayBlocked:()=>{
       if(myHost!==hostIdx)return;
-      directAudio=true;guard.startMuted=false;guard.muted=false;unmuteAttemptAt=0;setLoading(false);setPlayIcons(false);
-      toast('Appuie sur Lecture pour lancer la musique');
+      handleAutoplayBlocked();
     },
     onError:e=>{
       if(myHost!==hostIdx)return;
-      setLoading(false);
-      if((e?.data===153||e?.data===5)&&hostIdx===0&&!hostFallbackTried){
-        hostFallbackTried=true;switchHost(1);return;
-      }
-      if(!Q.length)return;
-      if(e?.data===153){setPlayIcons(false);toast('Lecteur YouTube bloqué (erreur 153)');return}
-      if(++errStreak>=Q.length){setPlayIcons(false);toast('Aucun titre lisible dans cette liste');return}
-      toast('Vidéo non lisible, titre suivant');next(true);
+      handlePlayerError(e?.data);
     }}});
   patchIframe();
   if(myHost===0&&!hostFallbackTried){
@@ -277,7 +275,87 @@ function mountPlayer(){
   }
 }
 window.onYouTubeIframeAPIReady=mountPlayer;
-if(window.YT?.Player)mountPlayer();
+
+/* ---------- état du lecteur, commun à l'iframe YouTube et au moteur audio ---------- */
+function handlePlayerState(st){
+  const now=performance.now();
+  /* Coupe immédiate dès que PLAYING démarre sans musique confirmée :
+     ne pas attendre le prochain tick (80 ms) pendant lequel la pub sonne. */
+  if(st===1&&!guard.verified)applyMute(true,true,now,false,false);
+  // Si le navigateur met en pause juste après un unMute() asynchrone (Safari),
+  // on reste muet et on demande un geste utilisateur pour rendre le son.
+  if(st===2&&!userPaused&&!guard.adActive&&unmuteAttemptAt&&now-unmuteAttemptAt<900){
+    unmuteAttemptAt=0;setLoading(false);setPlayIcons(false);
+    toast('Appuie sur Lecture pour activer le son');
+    return;
+  }
+  setPlayIcons(st===1);
+  if(st===2||st===-1||st===5)setLoading(false);
+  if(st===3)setLoading(true);
+  if('mediaSession' in navigator)navigator.mediaSession.playbackState=st===1?'playing':'paused';
+  if(st===1)errStreak=0;
+  if(st===0){
+    if(!Q.length||!guard.sawTransition)return;
+    setLoading(false);
+    // YouTube enchaîne très souvent une pub APRÈS le morceau (post-roll) en
+    // ré-affichant l'état PLAYING : on ne saute donc pas le titre tout de suite.
+    // On attend quelques instants ; si une lecture reprend, ce n'est pas la fin.
+    // Le morceau ne se termine vraiment qu'une fois la pub passée en silence
+    // (voir settleEnded()).
+    noteEnded(guard,now,P.getDuration?.()||Q[qi]?.d||0);
+    markEnded(now);
+    return;
+  }
+  tickGuard();
+}
+let autoplayToastAt=0;
+function handleAutoplayBlocked(){
+  /* Autoplay bloqué : on reste muet (anti-pub) et on attend le geste.
+     Un seul message toutes les 8 s (le chien de garde d'arrière-plan réessaie). */
+  unmuteAttemptAt=0;setLoading(false);setPlayIcons(false);
+  const now=performance.now();
+  if(now-autoplayToastAt<8000)return;
+  autoplayToastAt=now;
+  toast('Appuie sur Lecture pour lancer la musique');
+}
+function handlePlayerError(code){
+  setLoading(false);
+  if(!usingAudio){
+    if((code===153||code===5)&&hostIdx===0&&!hostFallbackTried){
+      hostFallbackTried=true;switchHost(1);return;
+    }
+  }
+  if(!Q.length)return;
+  if(code===153){setPlayIcons(false);toast('Lecteur YouTube bloqué (erreur 153)');return}
+  if(++errStreak>=Q.length){setPlayIcons(false);toast('Aucun titre lisible dans cette liste');return}
+  toast('Vidéo non lisible, titre suivant');next(true);
+}
+
+/* ---------- moteur audio sans pub (optionnel, voir AUDIO_PROXY) ---------- */
+let usingAudio=false;
+function mountAudioEngine(){
+  if(usingAudio)return;
+  usingAudio=true;hostIdx=-1;
+  const el=document.getElementById('aud')||Object.assign(document.createElement('audio'),{id:'aud'});
+  el.setAttribute('playsinline','');
+  el.setAttribute('preload','auto');
+  if(!el.isConnected)document.body.append(el);
+  P=createAudioEngine({
+    el,
+    urlFor:id=>streamUrl(AUDIO_PROXY,id),
+    onState:st=>{if(usingAudio)handlePlayerState(st)},
+    onAutoplayBlocked:()=>handleAutoplayBlocked(),
+  });
+  ready=true;
+  try{P.mute();P.setVolume(0)}catch{}
+  applyMute(true,true,performance.now(),false,true);
+  if(Q[qi]){
+    const start=guard.startAt;
+    try{P.loadVideoById(start>0?{videoId:Q[qi].id,startSeconds:start}:Q[qi].id)}catch{}
+  }
+}
+if(AUDIO_PROXY)mountAudioEngine();
+else if(window.YT?.Player)mountPlayer();
 else{
   const s=Object.assign(document.createElement('script'),{src:'https://www.youtube.com/iframe_api'});
   s.onerror=()=>toast('Impossible de charger le lecteur YouTube');
@@ -294,13 +372,13 @@ function load(){
   loadSeq++;endSeq++;clearTimeout(typeof endTimer!=='undefined'?endTimer:0);
   userPaused=false;unmuteAttemptAt=0;unmuteRetries=0;
   const now=performance.now();
-  // Après une pub, on démarre muet même sur iPhone/Safari : la plupart des pubs
-  // n'attendent pas le geste utilisateur, et le son est rendu dès la vraie musique.
-  const recentAd = directAudio && now-guard.lastAdAt < 10*60*1000;
-  guard=createGuard(now,0,{startMuted:!directAudio||recentAd,prevVideoId:prevId,isLive:!!t.live});
+  // Toujours muet au chargement (pub pré-roll comprise) : le son revient quand
+  // le garde a confirmé la vraie piste, sur tous les appareils.
+  guard=createGuard(now,0,{startMuted:true,prevVideoId:prevId,isLive:!!t.live});
   guard.realDur=realDurs[t.id]||0;    // avance la protection anti-pub dès le 1er démarrage
   guard.endedAt=0;
-  applyMute(guard.muted,true,now,false,true);
+  lastRate=1;try{P?.setPlaybackRate?.(1)}catch{}
+  applyMute(true,true,now,false,true);
   $('#vid').classList.add('on');document.body.classList.add('has');
   $('#cov').src=t.th;$('#cov').hidden=false;$('#tt').textContent=t.t;$('#ar').textContent=t.a;document.title=t.t+' · LITCHIFY';
   const nc=$('#npcov');if(nc){nc.src=t.th;$('#npbgimg').src=t.th;$('#nptt').textContent=t.t;$('#npar').textContent=t.a;$('#npdur').textContent=fmt(t.d);$('#npcur').textContent='0:00';$('#npseek').value=0}
@@ -328,8 +406,7 @@ const toggle=()=>{
   }else{
     userPaused=false;
     if(!guard.adActive){
-      if(directAudio){guard.startMuted=false;guard.muted=false}
-      if(!guard.muted||guard.verified||directAudio)applyMute(false,true,performance.now(),false,true);
+      if(guard.verified&&!guard.muted)applyMute(false,true,performance.now(),false,true);
     }
     P.playVideo();
   }
@@ -382,7 +459,79 @@ document.addEventListener('keydown',e=>{
   if(e.code==='Space'&&Q.length&&!/INPUT|TEXTAREA|BUTTON|A/.test(document.activeElement?.tagName||'')){e.preventDefault();toggle()}
 });
 setInterval(tickGuard,80);
-if('mediaSession' in navigator){const m=navigator.mediaSession;[['play',()=>{if(!ready)return;userPaused=false;if(!guard.adActive&&(!guard.muted||guard.verified||directAudio))applyMute(false,true,performance.now(),false,true);P.playVideo()}],['pause',()=>{if(!ready)return;userPaused=true;P.pauseVideo()}],['nexttrack',()=>next()],['previoustrack',prev],['seekto',e=>{if(e.seekTime!=null)seekSec(e.seekTime)}]].forEach(([a,f])=>{try{m.setActionHandler(a,f)}catch{}})}
+
+/* ---------- lecture en arrière-plan (téléphone) ----------
+   Deux causes distinctes ont été identifiées (issues GitHub nakout-radio#25,
+   Schengatto/youtube-player, PlayerYT) :
+   1. l'OS suspend/bride l'onglet caché → nos timers ralentissent et le garde
+      anti-pub croyait à une horloge figée (donc pub) et coupait/rechargeait.
+   2. l'écran se verrouille → l'iframe YouTube est suspendue par le navigateur.
+   Correctifs : détecteurs insensibles au throttling quand la page est cachée,
+   Screen Wake Lock pendant la lecture, et reprise automatique au retour. */
+let wasPlayingBeforeHide=false,wakeSentinel=null,wakeWanted=false;
+async function keepScreenAwake(on){
+  wakeWanted=!!on;
+  try{
+    if(!('wakeLock' in navigator))return;
+    if(on){
+      if(wakeSentinel||document.hidden)return;
+      wakeSentinel=await navigator.wakeLock.request('screen');
+      wakeSentinel.addEventListener?.('release',()=>{wakeSentinel=null});
+    }else if(wakeSentinel){
+      const s=wakeSentinel;wakeSentinel=null;await s.release?.();
+    }
+  }catch{}
+}
+/* Au retour au premier plan : si l'OS avait mis le lecteur en pause, on
+   reprend là où le morceau en était (le son reste géré par le garde). */
+function resumeAfterHide(){
+  if(!ready||!P||!Q[qi])return;
+  let st=-1;try{st=P.getPlayerState()}catch{}
+  if(userPaused)return;
+  if(st===1)return;
+  if(st===0){
+    /* Le morceau s'est terminé pendant la veille : on enchaîne, on ne rejoue pas. */
+    const d=guard.realDur||Q[qi].d||0,t=guard.lastGoodTime||0;
+    if(d>0&&t>=d-4){next(true);return}
+  }
+  if(st===2||st===5||st===-1||st===0){
+    try{
+      const d=guard.realDur||Q[qi].d||0;
+      const t=guard.lastGoodTime||0;
+      if(d&&t>0&&t<d-2)P.seekTo(t,true);
+      P.playVideo();
+    }catch{}
+  }
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+    wasPlayingBeforeHide=!!(ready&&P&&(P.getPlayerState?.()===1));
+    /* Les wake locks sont libérés automatiquement quand la page est cachée ;
+       on garde l'intention pour les redemander au retour. */
+    wakeSentinel=null;
+    return;
+  }
+  if(wakeWanted)keepScreenAwake(true);
+  if(wasPlayingBeforeHide)resumeAfterHide();
+});
+/* Sécurité supplémentaire sur mobile : refuser la mise en veille pendant la
+   lecture (utile quand l'utilisateur pose le téléphone sans le verrouiller). */
+setInterval(()=>{
+  const playing=ready&&P&&P.getPlayerState?.()===1;
+  if(playing!==wakeWanted)keepScreenAwake(playing);
+},4000);
+/* Chien de garde d'arrière-plan : certains navigateurs Android mettent
+   l'iframe en pause au verrouillage ou au changement d'app. Tant que
+   l'utilisateur n'a pas mis en pause, on relance (le son reste piloté par le
+   garde anti-pub : aucune pub ne devient audible). */
+setInterval(()=>{
+  if(!document.hidden||!ready||!P||!Q[qi]||userPaused||guard.adActive)return;
+  let st=-1;try{st=P.getPlayerState()}catch{return}
+  if(st===1||st===3)return;
+  try{P.playVideo()}catch{}
+},1500);
+
+if('mediaSession' in navigator){const m=navigator.mediaSession;[['play',()=>{if(!ready)return;userPaused=false;if(!guard.adActive&&guard.verified&&!guard.muted)applyMute(false,true,performance.now(),false,true);P.playVideo()}],['pause',()=>{if(!ready)return;userPaused=true;P.pauseVideo()}],['nexttrack',()=>next()],['previoustrack',prev],['seekto',e=>{if(e.seekTime!=null)seekSec(e.seekTime)}]].forEach(([a,f])=>{try{m.setActionHandler(a,f)}catch{}})}
 new ResizeObserver(()=>document.documentElement.style.setProperty('--bh',$('#bar').offsetHeight+($('#tabs').offsetHeight||0)+12+'px')).observe($('#bar'));
 
 /* ---------- composants ---------- */

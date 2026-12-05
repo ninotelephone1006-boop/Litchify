@@ -22,8 +22,9 @@ litchify/
 ├── style.css         Design (thème sombre, responsive)
 ├── app.js            Logique : recherche, lecteur, playlists, Firebase
 ├── player-guard.js   Moteur anti-pub (détection multi-signaux, saut et contournement)
-├── config.js         Clé YouTube et configuration Firebase (à remplir)
-├── tests/            Tests unitaires du moteur anti-pub (node --test)
+├── audio-engine.js   Moteur audio optionnel hors iframe (zéro pub, arrière-plan natif)
+├── config.js         Clé YouTube, proxy audio optionnel et configuration Firebase
+├── tests/            Tests unitaires du moteur anti-pub et du moteur audio (node --test)
 └── README.md
 ```
 
@@ -96,6 +97,42 @@ Ensuite :
 
 Netlify, Vercel et GitHub Pages conviennent aussi : déposer le dossier tel quel, puis ajouter le domaine aux mêmes endroits.
 
+## Zéro publicité et vrai arrière-plan : le mode audio (optionnel)
+
+Un site 100 % statique ne peut pas supprimer les pubs d'une iframe YouTube : elles
+sont décidées par le serveur de YouTube, avant le lecteur. La seule façon d'avoir
+**aucune pub** *et* une lecture qui continue écran verrouillé est de lire un **flux
+audio direct** dans un élément `<audio>` (c'est le seul média que les navigateurs
+mobiles laissent tourner en arrière-plan).
+
+C'est ce que fait `audio-engine.js`, inactif par défaut. Pour l'activer, renseigne
+`AUDIO_PROXY` dans `config.js` avec un gabarit d'URL contenant `{id}` (et
+éventuellement `{itag}`, remplacé par `140` = AAC 128 kb/s) :
+
+```js
+export const AUDIO_PROXY = "https://mon-proxy.exemple.workers.dev/audio?id={id}&itag={itag}";
+```
+
+Ce proxy doit renvoyer les **octets du flux audio** de YouTube, avec support des
+requêtes `Range` (seek instantané). Quelques pistes, dans l'esprit des projets
+GitHub qui font ça (`Ernani1234/musike`, `filipton/innertube-music`,
+`MetrolistGroup/innertubex`) :
+
+- ton propre petit service (Cloudflare Worker, VPS, Docker) qui résout le flux avec
+  `yt-dlp -f 140 -g` (ou un client InnerTube) puis **relaie** les octets — les URL
+  YouTube sont liées à l'IP qui les a résolues, d'où le relais ;
+- une instance Invidious/Piped avec un point d'accès audio direct.
+
+Quand `AUDIO_PROXY` est renseigné : l'iframe YouTube n'est plus chargée du tout,
+`#vid` reste vide, l'interface, la file d'attente, les favoris, MediaSession et la
+barre de progression continuent de fonctionner à l'identique (le moteur imite
+l'API `YT.Player`). Le garde anti-pub ne détecte plus rien puisqu'il n'y a plus de
+pub, et la musique continue quand l'app passe en arrière-plan ou que l'écran se
+verrouille (**Android et iPhone**).
+
+Sans `AUDIO_PROXY`, l'app garde son comportement actuel : iframe YouTube + pubs
+rendues muettes et accélérées, jamais supprimées.
+
 ## Lecture silencieuse sans UI YouTube
 
 - La lecture passe par le lecteur officiel intégré (IFrame Player API) sur `https://www.youtube-nocookie.com` (mode confidentialité avancé, avec bascule automatique sur `https://www.youtube.com` si le domaine est bloqué ou en erreur 5/153). Le lecteur (`200×200`) reste masqué derrière l'interface Litchify (`opacity: 0.001`, `pointer-events: none`, `z-index: 0`) tout en demeurant dans le viewport afin que Chrome et Safari ne mettent pas la lecture en veille. En-tête `<meta name="referrer" content="strict-origin-when-cross-origin">` inclus pour éviter l'erreur YouTube 153.
@@ -104,13 +141,20 @@ Netlify, Vercel et GitHub Pages conviennent aussi : déposer le dossier tel quel
   2. **Signaux du player** : `getAdState()`, `isAd`, états `105–111` et `playerInfo.progressState.allowSeeking === false` quelque temps (verrou de seek des pubs).
   3. **Activité de l'iframe** : pendant une pub, l'iframe garde son rendu actif même son coupé ; un débit de `requestAnimationFrame` qui s'effondre dans l'iframe coupe le son immédiatement.
   4. **Durée courte** (moins de 2 min et nettement plus courte que le morceau), **retour à ~0** en pleine lecture, **horloge figée** sur un titre confirmé, **pré-roll demandée loin du début et jamais rejointe**.
-  5. **Fin de morceau différée** : une pub post-roll ne saute plus le titre et ne fait plus « avancer » la file ; le morceau suivant ne part qu'une fois la pub passée en silence.
-  6. **Durées mémorisées** : les durées confirmées sont conservées dans le navigateur, ce qui accélère la détection (un titre de 3 min connu ne peut pas durer 20 s).
+  5. **Accélération et double silence** : pendant une pub, le lecteur est muet **et** à volume 0 (YouTube sait se dé-muter depuis l'intérieur de l'iframe — voir ivLyrics PR #129), et la vitesse passe à `16×` pour brûler la pub, avant retour à `1×` sur la musique confirmée.
+  6. **Fin de morceau différée** : une pub post-roll ne saute plus le titre et ne fait plus « avancer » la file ; le morceau suivant ne part qu'une fois la pub passée en silence.
+  7. **Durées mémorisées** : les durées confirmées sont conservées dans le navigateur, ce qui accélère la détection (un titre de 3 min connu ne peut pas durer 20 s).
 
   Un `?debug=1` dans l'URL journalise chaque décision dans la console (`[anti-pub] …`) : utile pour vérifier la détection sur un cas réel. Les commandes restent fluides : la barre affiche toujours la position du morceau (jamais celle de la pub), un seek normal ne coupe pas le son, et déplacer la barre pendant une pub recharge le titre à la position choisie.
 
 - Seules les vidéos autorisant l'intégration sont proposées.
-- Pas de lecture en arrière-plan écran verrouillé sur iPhone : limite de YouTube et de Safari.
+- **Arrière-plan (téléphone)** : correctifs apportés après lecture des retours d'issues GitHub (`nakout-radio#25`, `Schengatto/youtube-player`, `xdsliperz1830-eng/PlayerYT`) :
+  - l'OS bride `setInterval` et suspend l'iframe quand l'onglet est caché : le garde anti-pub utilise alors une config allégée (détecteurs « horloge figée », « seek verrouillé » et « pré-roll raté » neutralisés) pour ne plus couper ni recharger la musique en arrière-plan ;
+  - **Screen Wake Lock** demandé pendant la lecture (et redemandé au retour au premier plan) pour éviter la mise en veille automatique ;
+  - chien de garde toutes les 1,5 s : si le navigateur met l'iframe en pause en arrière-plan, `playVideo()` est relancé (le son reste piloté par le garde) ;
+  - au retour au premier plan, reprise automatique à la bonne position, ou passage au titre suivant si le morceau s'était terminé pendant la veille ;
+  - l'heuristique d'activité de l'iframe est ignorée quand la page est cachée et son seuil est abaissé (8 img/s confirmés sur 3 s) pour ne plus rendre la musique muette sur un téléphone en économie d'énergie.
+- **Limite qui reste sur iPhone** : Safari suspend le média d'une iframe cross-origin quand l'écran se verrouille. Aucun code de page ne peut l'empêcher (YouTube réserve la lecture en arrière-plan à son app / Premium). Sur Android, les correctifs ci-dessus couvrent l'app en arrière-plan et l'écran non verrouillé ; pour un arrière-plan garanti **et** zéro pub sur iPhone, il faut sortir de l'iframe : c'est l'objet du mode `AUDIO_PROXY` ci-dessus (flux audio servi par un petit backend type `yt-dlp`/InnerTube, comme `Ernani1234/musike`).
 - Quota gratuit de l'API : 10 000 unités par jour. Une recherche coûte environ 100 unités, soit une centaine de recherches par jour. Une augmentation peut être demandée à Google.
 
 > ⚠️ **Transparence** : masquer le lecteur s'écarte des recommandations d'intégration de YouTube, qui demandent un lecteur visible. Ce mode est pensé pour un usage personnel. Pour revenir au mode 100 % conforme, il suffit de réafficher `#vid` (200 px minimum) dans `style.css` et de remettre `controls:1` dans `app.js`.

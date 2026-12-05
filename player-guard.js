@@ -54,6 +54,7 @@ export const GUARD_CONFIG = Object.freeze({
   seekLockMs: 300,             // allowSeeking=false doit persister pour valoir pub
   seekLockGraceMs: 1200,       // délai après chargement avant de croire allowSeeking
   maxSkipAdDur: 120,           // au-delà, ce n'est pas une pub (aucune pub de plus de 2 min)
+  startMissedMs: 4000,         // délai avant de conclure qu'un pré-roll a bloqué le départ
 });
 
 export function durTolerance(ref, cfg = GUARD_CONFIG) {
@@ -280,7 +281,7 @@ export function stepGuard(g, s, now, cfg = GUARD_CONFIG) {
   // Démarrage demandé loin dans le morceau puis jamais rejoint (pré-roll interposée).
   const startMissed =
     playing && !isLive && g.checkPreroll && !g.reachedStart && g.startAt > 8 &&
-    now - g.loadedAt >= 4000 && c < Math.min(3, g.startAt * 0.5);
+    now - g.loadedAt >= (cfg.startMissedMs ?? 4000) && c < Math.min(3, g.startAt * 0.5);
   // Signal externe (fin de morceau suivie d'une lecture, anomalie constatée par l'app).
   const forced = !!g.forcedAd;
 
