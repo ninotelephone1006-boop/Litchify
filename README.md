@@ -6,6 +6,8 @@ Plateforme musicale personnelle inspirée de Spotify. Recherche et lecture via Y
 
 - Recherche YouTube réelle : titres, albums (playlists) et artistes (chaînes), avec miniature, titre, chaîne et durée.
 - Lecteur fixe : lecture/pause, précédent/suivant, progression, volume, aléatoire, répétition, pochette, titre et artiste. Commandes média du téléphone prises en charge.
+- **Aucune interface YouTube visible** : quand on lance un titre, il n'y a ni fenêtre vidéo YouTube ni boutons YouTube — uniquement la barre Litchify et, en cliquant sur la pochette (ou le bouton ⤢), l'écran « Lecture en cours » Litchify en plein écran (grande pochette, fond flouté, mêmes commandes).
+- **Publicités coupées automatiquement** : si YouTube impose une pub avant un titre, Litchify la détecte, coupe son son et affiche « Pub coupée auto », puis remet le volume dès que la musique commence. Aucune pub visible ni audible dans l'interface.
 - Accueil : écoutés récemment, titres populaires, playlists recommandées, derniers artistes recherchés, favoris.
 - Playlists : créer, renommer, supprimer, ajouter et retirer des titres.
 - Bibliothèque : mes playlists, mes favoris, mes artistes préférés, historique d'écoute.
@@ -84,13 +86,15 @@ Ensuite :
 
 Netlify, Vercel et GitHub Pages conviennent aussi : déposer le dossier tel quel, puis ajouter le domaine aux mêmes endroits.
 
-## Respect des conditions d'utilisation de YouTube
+## Lecture sans pub visible et sans UI YouTube
 
-- La lecture passe uniquement par le lecteur officiel intégré (IFrame Player API).
-- Le lecteur reste visible pendant l'écoute (fenêtre flottante d'au moins 200 px). Pas de lecture audio seule, pas de téléchargement.
+- La lecture passe par le lecteur officiel intégré (IFrame Player API), mais il est **masqué hors écran** (`#vid` en `left:-9999px`, `opacity:0`) et configuré sans aucune chrome YouTube : `controls:0, modestbranding:1, rel:0, fs:0, iv_load_policy:3, disablekb:1, cc_load_policy:0`. Toute l'interface affichée est celle de Litchify (barre du bas + écran « Lecture en cours »). Pas de téléchargement ni d'extraction de flux audio.
+- **Publicités** : YouTube peut imposer une pré-roll via son lecteur officiel — aucun site ne peut la supprimer côté serveur. Litchify la détecte toutes les 250 ms (la durée lue par le lecteur est alors celle de la pub, très différente de la durée réelle du titre connue via l'API Data), la **met en sourdine** (`mute()`), affiche le badge « Pub coupée auto » et **rend le volume** dès que le vrai titre commence. Sur les titres « Topic » / audio officiels, il n'y a généralement aucune pub. Le temps de pub reste donc silencieux et invisible, mais il n'est pas « sauté » instantanément.
 - Seules les vidéos autorisant l'intégration sont proposées.
 - Pas de lecture en arrière-plan écran verrouillé sur iPhone : limite de YouTube et de Safari.
 - Quota gratuit de l'API : 10 000 unités par jour. Une recherche coûte environ 100 unités, soit une centaine de recherches par jour. Une augmentation peut être demandée à Google.
+
+> ⚠️ **Transparence** : masquer le lecteur s'écarte des recommandations d'intégration de YouTube, qui demandent un lecteur visible. Ce mode est pensé pour un usage personnel. Pour revenir au mode 100 % conforme, il suffit de réafficher `#vid` (200 px minimum) dans `style.css` et de remettre `controls:1` dans `app.js`.
 
 ## Données enregistrées
 
@@ -101,3 +105,4 @@ Un document Firestore par utilisateur (`users/{uid}`) contient : historique (100
 - Pas d'installation en application (PWA) ni de mode hors-ligne.
 - Un clic sur un album ou une playlist YouTube lance directement la lecture, sans page de détail.
 - Les « albums » sont des playlists YouTube : les résultats dépendent de ce que les chaînes publient.
+- Une pub très longue (> 2 min) imposée par YouTube peut ne pas être détectée par le seuil actuel ; la plupart des pré-rolls font quelques secondes.
