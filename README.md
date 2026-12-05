@@ -24,7 +24,8 @@ litchify/
 ├── player-guard.js   Moteur anti-pub (détection multi-signaux, saut et contournement)
 ├── audio-engine.js   Moteur audio optionnel hors iframe (zéro pub, arrière-plan natif)
 ├── config.js         Clé YouTube, proxy audio optionnel et configuration Firebase
-├── tests/            Tests unitaires du moteur anti-pub et du moteur audio (node --test)
+├── proxy/            Service Node + yt-dlp qui sert le flux audio (proxy/README.md)
+├── tests/            Tests unitaires du moteur anti-pub, du moteur audio et du proxy
 └── README.md
 ```
 
@@ -132,6 +133,21 @@ verrouille (**Android et iPhone**).
 
 Sans `AUDIO_PROXY`, l'app garde son comportement actuel : iframe YouTube + pubs
 rendues muettes et accélérées, jamais supprimées.
+
+### Le proxy clé en main
+
+Le dossier [`proxy/`](proxy/README.md) contient ce service, prêt à lancer
+(Node 18+ et `yt-dlp`) :
+
+```bash
+node proxy/server.mjs        # http://0.0.0.0:8787/audio?id={id}&itag={itag}
+```
+
+Il relaie les octets (donc les URL liées à son IP fonctionnent) et gère les
+requêtes `Range` pour le seek. À faire tourner sur une IP **résidentielle**
+(Raspberry Pi, mini-PC) : YouTube bloque les IP de datacenter. Accès depuis le
+téléphone hors du réseau local via Tailscale ou un Cloudflare Tunnel, puis
+`AUDIO_PROXY` en HTTPS dans `config.js`.
 
 ## Lecture silencieuse sans UI YouTube
 
