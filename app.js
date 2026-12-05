@@ -1,0 +1,176 @@
+import {YT_KEY,FIREBASE} from './config.js';
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {getAuth,onAuthStateChanged,signInAnonymously,GoogleAuthProvider,signInWithPopup,signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {getFirestore,doc,getDoc,setDoc} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+/* ---------- utilitaires ---------- */
+const ic=n=>`<svg class="ic"><use href="#i-${n}"/></svg>`;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=s=>{s=Math.floor(s||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=String(s%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`};
+const iso=d=>{const m=/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(d||'');return m?(+m[1]||0)*3600+(+m[2]||0)*60+(+m[3]||0):0};
+let tt;const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2200)};
+const T={},lists={},C={};
+const reg=(n,a)=>{lists[n]=a;a.forEach(t=>T[t.id]=t);return a};
+const cached=(k,f)=>C[k]||(C[k]=f().catch(e=>{delete C[k];throw e}));
+
+/* ---------- données : localStorage + Firebase ---------- */
+const LS='litchify:v1',blank=()=>({recents:[],favs:[],playlists:[],artists:[],searches:[]});
+let S={...blank(),...JSON.parse(localStorage.getItem(LS)||'{}')},auth,db,uid,st_;
+function save(){localStorage.setItem(LS,JSON.stringify(S));clearTimeout(st_);if(db&&uid)st_=setTimeout(()=>setDoc(doc(db,'users',uid),S).catch(console.error),800)}
+function authUI(u){const b=$('#auth');b.textContent=u&&!u.isAnonymous?`Déconnexion (${(u.displayName||u.email||'').split(' ')[0]})`:'Se connecter avec Google';b.onclick=()=>u&&!u.isAnonymous?signOut(auth):signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>toast(e.message))}
+if(FIREBASE.apiKey){try{
+  const app=initializeApp(FIREBASE);auth=getAuth(app);db=getFirestore(app);
+  onAuthStateChanged(auth,async u=>{
+    if(!u)return signInAnonymously(auth).catch(console.error);
+    uid=u.uid;authUI(u);
+    try{const s=await getDoc(doc(db,'users',uid));if(s.exists()){S={...blank(),...s.data()};localStorage.setItem(LS,JSON.stringify(S))}else save()}catch(e){console.error(e);toast('Firebase : '+e.code)}
+    route();
+  });
+}catch(e){console.warn('Firebase indisponible',e)}}else{$('#auth').textContent='Mode local (Firebase non configuré)';$('#auth').disabled=true}
+
+/* ---------- API YouTube Data v3 ---------- */
+async function api(p,q){
+  if(!YT_KEY||/VOTRE/.test(YT_KEY))throw new Error('Clé API YouTube manquante : renseigne-la dans config.js');
+  const r=await fetch('https://www.googleapis.com/youtube/v3/'+p+'?'+new URLSearchParams({...q,key:YT_KEY})),j=await r.json();
+  if(!r.ok)throw new Error(j.error?.message||'Erreur API YouTube');return j}
+const mapV=v=>{const s=v.snippet,t={id:v.id,t:s.title,a:s.channelTitle.replace(/ - Topic$/,''),th:(s.thumbnails.high||s.thumbnails.medium||s.thumbnails.default).url,d:iso(v.contentDetails?.duration)};T[t.id]=t;return t};
+const vids=async ids=>ids.length?(await api('videos',{part:'snippet,contentDetails,status',id:ids.join(',')})).items.filter(v=>v.status?.embeddable).map(mapV):[];
+const searchTracks=async q=>vids((await api('search',{part:'snippet',type:'video',videoCategoryId:'10',videoEmbeddable:'true',maxResults:20,q})).items.map(i=>i.id.videoId));
+const searchOther=async(q,type)=>(await api('search',{part:'snippet',type,maxResults:16,q})).items;
+const plItems=async id=>vids((await api('playlistItems',{part:'contentDetails',playlistId:id,maxResults:50})).items.map(i=>i.contentDetails.videoId));
+const chanTop=async id=>vids((await api('search',{part:'snippet',type:'video',channelId:id,order:'viewCount',videoEmbeddable:'true',maxResults:25})).items.map(i=>i.id.videoId));
+
+/* ---------- lecteur (YouTube IFrame Player API) ---------- */
+let P,ready=false,Q=[],qi=-1,shuf=false,rep=0,drag=false;
+window.onYouTubeIframeAPIReady=()=>{P=new YT.Player('yt',{width:'100%',height:'100%',playerVars:{playsinline:1,rel:0,origin:location.origin},events:{
+  onReady:()=>{ready=true;P.setVolume(+$('#volr').value);if(Q[qi])P.loadVideoById(Q[qi].id)},
+  onStateChange:e=>{$('#play').innerHTML=ic(e.data===1?'pause':'play');if(e.data===0)rep===2?(P.seekTo(0),P.playVideo()):next(true)},
+  onError:()=>{toast('Vidéo non lisible, titre suivant');next(true)}}})};
+document.head.append(Object.assign(document.createElement('script'),{src:'https://www.youtube.com/iframe_api'}));
+const isFav=id=>S.favs.some(x=>x.id===id);
+const favnow=()=>{const t=Q[qi],b=$('#favnow'),on=!!t&&isFav(t.id);b.innerHTML=ic(on?'hearton':'heart');b.classList.toggle('on',on)};
+function playList(l,i){if(!l.length)return;Q=l.slice();qi=i;load()}
+function load(){
+  const t=Q[qi];if(!t)return;
+  $('#vid').classList.add('on');document.body.classList.add('has');
+  $('#cov').src=t.th;$('#cov').hidden=false;$('#tt').textContent=t.t;$('#ar').textContent=t.a;document.title=t.t+' · LITCHIFY';
+  if(ready)P.loadVideoById(t.id);
+  S.recents=[t,...S.recents.filter(x=>x.id!==t.id)].slice(0,100);save();favnow();
+  if('mediaSession' in navigator){navigator.mediaSession.metadata=new MediaMetadata({title:t.t,artist:t.a,artwork:[{src:t.th}]})}
+}
+function next(auto){
+  if(!Q.length)return;
+  if(shuf&&Q.length>1){let n;do n=Math.random()*Q.length|0;while(n===qi);qi=n}
+  else{qi++;if(qi>=Q.length){if(rep===1||!auto)qi=0;else{qi=Q.length-1;return}}}
+  load()}
+function prev(){if(!Q.length)return;if(ready&&P.getCurrentTime()>3)return P.seekTo(0);qi=Math.max(0,qi-1);load()}
+const toggle=()=>{if(!ready||!Q.length)return;P.getPlayerState()===1?P.pauseVideo():P.playVideo()};
+$('#play').onclick=toggle;$('#next').onclick=()=>next();$('#prev').onclick=prev;
+$('#shuf').onclick=e=>{shuf=!shuf;e.currentTarget.classList.toggle('on',shuf)};
+$('#rep').onclick=e=>{rep=(rep+1)%3;e.currentTarget.innerHTML=ic(rep===2?'repeat1':'repeat');e.currentTarget.classList.toggle('on',rep>0)};
+$('#volr').oninput=e=>ready&&P.setVolume(+e.target.value);
+$('#seek').oninput=()=>drag=true;
+$('#seek').onchange=e=>{drag=false;if(ready)P.seekTo(P.getDuration()*e.target.value/100,true)};
+setInterval(()=>{if(!ready||!P.getDuration)return;const d=P.getDuration(),c=P.getCurrentTime();if(!drag){$('#seek').value=d?c/d*100:0;$('#cur').textContent=fmt(c)}$('#dur').textContent=fmt(d)},500);
+if('mediaSession' in navigator){const m=navigator.mediaSession;[['play',()=>ready&&P.playVideo()],['pause',()=>ready&&P.pauseVideo()],['nexttrack',()=>next()],['previoustrack',prev]].forEach(([a,f])=>{try{m.setActionHandler(a,f)}catch{}})}
+new ResizeObserver(()=>document.documentElement.style.setProperty('--bh',$('#bar').offsetHeight+($('#tabs').offsetHeight||0)+12+'px')).observe($('#bar'));
+
+/* ---------- composants ---------- */
+const row=(t,i,n,x)=>`<div class="row${Q[qi]?.id===t.id?' cur':''}" data-act="play" data-l="${n}" data-i="${i}"><img loading="lazy" src="${esc(t.th)}" alt=""><div class="m"><b>${esc(t.t)}</b><a data-act="art" data-n="${esc(t.a)}">${esc(t.a)}</a></div><span class="d">${t.d?fmt(t.d):''}</span><button data-act="fav" data-id="${t.id}" class="${isFav(t.id)?'on':''}" aria-label="Favori">${ic(isFav(t.id)?'hearton':'heart')}</button><button data-act="add" data-id="${t.id}" aria-label="Ajouter à une playlist">${ic('plus')}</button>${x?x(t):''}</div>`;
+const rows=(l,n,x)=>l.length?`<div class="list">${l.map((t,i)=>row(t,i,n,x)).join('')}</div>`:'';
+const grid=(l,n)=>l.length?`<div class="grid">${l.map((t,i)=>`<div class="card" data-act="play" data-l="${n}" data-i="${i}"><div class="img"><img loading="lazy" src="${esc(t.th)}" alt=""><i>${ic('play')}</i></div><b>${esc(t.t)}</b><small>${esc(t.a)}</small></div>`).join('')}</div>`:'';
+const pcards=(items,type)=>`<div class="grid">${items.map(i=>{const s=i.snippet,ch=type==='channel';return`<div class="card ${type}" data-act="${ch?'chan':'ypl'}" data-id="${ch?i.id.channelId:i.id.playlistId}" data-n="${esc(s.title)}"><div class="img"><img loading="lazy" src="${esc((s.thumbnails.high||s.thumbnails.medium).url)}" alt=""><i>${ic('play')}</i></div><b>${esc(s.title)}</b><small>${ch?'Artiste':esc(s.channelTitle)}</small></div>`}).join('')}</div>`;
+const empty=m=>`<p class="empty">${m}</p>`;
+const sec=(h,b)=>`<section><h2>${h}</h2>${b}</section>`;
+const searchChips=()=>S.searches.map(q=>`<button class="chip" data-act="art" data-n="${esc(q)}">${esc(q)}</button>`).join('');
+const artChips=()=>S.artists.map(a=>`<span class="chip"><a data-act="${a.id?'chan':'art'}" data-id="${a.id}" data-n="${esc(a.n)}">${esc(a.n)}</a><button data-act="artrm" data-n="${esc(a.n)}" aria-label="Retirer">${ic('close')}</button></span>`).join('');
+const side=()=>$('#sidepl').innerHTML=S.playlists.map(p=>`<a href="#/playlist/${p.id}">${esc(p.name)}</a>`).join('')||'<p class="empty" style="padding:8px 12px;font-size:13px">Aucune playlist</p>';
+
+/* ---------- vues ---------- */
+let rt=0,st='video',cq='';
+async function home(r){
+  $('#view').innerHTML=`<h1>${new Date().getHours()<18?'Bonjour':'Bonsoir'}</h1>`
+  +sec('Écoutés récemment',grid(reg('rec',S.recents.slice(0,12)),'rec')||empty('Tes écoutes apparaîtront ici.'))
+  +`<div id="pop">${sec('Titres populaires',empty('Chargement…'))}</div><div id="rpl">${sec('Playlists recommandées',empty('Chargement…'))}</div>`
+  +sec('Derniers artistes recherchés',searchChips()||empty('Fais une recherche pour la retrouver ici.'))
+  +sec('Favoris',grid(reg('fav',S.favs.slice(0,12)),'fav')||empty('Ajoute un titre aux favoris avec l’icône cœur.'));
+  const [a,b]=await Promise.allSettled([
+    cached('pop',async()=>(await api('videos',{part:'snippet,contentDetails,status',chart:'mostPopular',videoCategoryId:'10',regionCode:'FR',maxResults:20})).items.filter(v=>v.status?.embeddable).map(mapV)),
+    cached('rpl',()=>searchOther('top hits playlist','playlist'))]);
+  if(r!==rt)return;
+  $('#pop').innerHTML=sec('Titres populaires',a.status==='fulfilled'?grid(reg('pop',a.value.slice(0,12)),'pop'):`<p class="empty err">${esc(a.reason.message)}</p>`);
+  $('#rpl').innerHTML=sec('Playlists recommandées',b.status==='fulfilled'?pcards(b.value,'playlist'):`<p class="empty err">${esc(b.reason.message)}</p>`);
+}
+async function vSearch(t,q,r){
+  const v=$('#view');st=t;cq=q;$('#q').value=q;
+  const tabs=`<div class="tabs">${[['video','Titres'],['playlist','Albums'],['channel','Artistes']].map(([k,n])=>`<button class="chip${k===t?' on':''}" data-act="stype" data-t="${k}">${n}</button>`).join('')}</div>`;
+  if(!q){v.innerHTML=`<h1>Recherche</h1>${tabs}`+sec('Dernières recherches',searchChips()||empty('Tape un titre, un artiste ou un album.'));return}
+  v.innerHTML=`<h1>${esc(q)}</h1>${tabs}${empty('Recherche…')}`;
+  S.searches=[q,...S.searches.filter(x=>x!==q)].slice(0,12);save();
+  const res=t==='video'?reg('s',await searchTracks(q)):await searchOther(t==='playlist'?q+' album':q,t);
+  if(r!==rt)return;
+  v.innerHTML=`<h1>${esc(q)}</h1>${tabs}`+(t==='video'?`<div class="acts"><button class="ghost" data-act="artfav" data-n="${esc(q)}">${ic('star')} Ajouter aux artistes préférés</button></div>`:'')
+    +(res.length?(t==='video'?rows(res,'s'):pcards(res,t)):empty('Aucun résultat.'));
+}
+async function chView(id,n,r){
+  const v=$('#view');v.innerHTML=`<h1>${esc(n)}</h1>${empty('Chargement…')}`;
+  const l=reg('ch',await chanTop(id));if(r!==rt)return;
+  v.innerHTML=`<h1>${esc(n)}</h1><div class="acts"><button class="pill" data-act="play" data-l="ch" data-i="0">${ic('play')} Lire</button><button class="ghost" data-act="artfav" data-n="${esc(n)}" data-id="${id}">${ic('star')} Artiste préféré</button></div>`+(rows(l,'ch')||empty('Aucun titre lisible.'));
+}
+function lib(){
+  reg('lf',S.favs);reg('lh',S.recents);
+  $('#view').innerHTML='<h1>Bibliothèque</h1>'
+  +sec(`Mes playlists <button class="ghost" data-act="pnew">${ic('plus')} Nouvelle</button>`,S.playlists.length?`<div class="grid">${S.playlists.map(p=>`<a class="card" href="#/playlist/${p.id}"><div class="img">${p.tracks[0]?`<img loading="lazy" src="${esc(p.tracks[0].th)}" alt="">`:''}</div><b>${esc(p.name)}</b><small>${p.tracks.length} titre(s)</small></a>`).join('')}</div>`:empty('Crée ta première playlist avec « Nouvelle ».'))
+  +sec('Mes favoris',rows(S.favs,'lf')||empty('Aucun favori.'))
+  +sec('Mes artistes préférés',artChips()||empty('Ajoute un artiste depuis une recherche.'))
+  +sec('Historique d’écoute <button class="ghost" data-act="hclear">Vider</button>',rows(S.recents,'lh')||empty('Historique vide.'));
+}
+function plView(id){
+  const p=S.playlists.find(x=>x.id===id);if(!p){location.hash='#/library';return}
+  reg('pl',p.tracks);
+  $('#view').innerHTML=`<h1>${esc(p.name)}</h1><p class="empty">${p.tracks.length} titre(s)</p><div class="acts"><button class="pill" data-act="play" data-l="pl" data-i="0">${ic('play')} Lire</button><button class="ghost" data-act="prename" data-p="${id}">${ic('edit')} Renommer</button><button class="ghost" data-act="pdel" data-p="${id}">${ic('trash')} Supprimer</button></div>`
+  +(rows(p.tracks,'pl',t=>`<button data-act="rm" data-p="${id}" data-id="${t.id}" aria-label="Retirer">${ic('close')}</button>`)||empty('Playlist vide : utilise le bouton + sur un titre.'));
+}
+async function route(){
+  const r=++rt,p=location.hash.slice(2).split('/').map(decodeURIComponent),k=p[0]||'home';
+  document.querySelectorAll('[data-r]').forEach(a=>a.classList.toggle('on',a.dataset.r===(k==='playlist'||k==='channel'?'library':k)));
+  side();$('#main').scrollTo(0,0);
+  try{
+    if(k==='home')await home(r);else if(k==='search')await vSearch(p[1]||'video',p[2]||'',r);
+    else if(k==='library')lib();else if(k==='playlist')plView(p[1]);else if(k==='channel')await chView(p[1],p[2]||'',r);
+  }catch(e){if(r===rt)$('#view').innerHTML=`<p class="empty err">${esc(e.message)}</p>`}
+}
+const go=h=>location.hash===h?route():location.hash=h;
+window.addEventListener('hashchange',route);
+$('#sf').onsubmit=e=>{e.preventDefault();const q=$('#q').value.trim();if(q)go(`#/search/${st}/${encodeURIComponent(q)}`)};
+
+/* ---------- actions ---------- */
+const tog=t=>{S.favs=isFav(t.id)?S.favs.filter(x=>x.id!==t.id):[t,...S.favs];save()};
+const dlg=$('#dlg');dlg.onclick=e=>e.target===dlg&&dlg.close();
+function openAdd(id){
+  dlg.innerHTML=`<h3>Ajouter à une playlist</h3>${S.playlists.map(p=>`<button data-act="addto" data-p="${p.id}" data-id="${id}">${esc(p.name)}</button>`).join('')}<button class="pill" data-act="pnew" data-id="${id}">${ic('plus')} Nouvelle playlist</button><button class="ghost" data-act="close">Fermer</button>`;
+  dlg.showModal()}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;const d=b.dataset,pl=()=>S.playlists.find(p=>p.id===d.p);
+  try{switch(d.act){
+    case'play':return playList(lists[d.l]||[],+d.i);
+    case'fav':{tog(T[d.id]);const on=isFav(d.id);b.innerHTML=ic(on?'hearton':'heart');b.classList.toggle('on',on);return favnow()}
+    case'fav-now':if(Q[qi]){tog(Q[qi]);favnow()}return;
+    case'add':return openAdd(d.id);
+    case'close':return dlg.close();
+    case'addto':{const p=pl();if(!p.tracks.some(t=>t.id===d.id))p.tracks.push(T[d.id]);save();dlg.close();return toast('Ajouté à « '+p.name+' »')}
+    case'pnew':{const n=prompt('Nom de la playlist');if(!n?.trim())return;const p={id:'p'+Date.now().toString(36),name:n.trim().slice(0,60),tracks:[]};if(d.id&&T[d.id])p.tracks.push(T[d.id]);S.playlists.push(p);save();if(dlg.open)dlg.close();toast('Playlist créée');return route()}
+    case'prename':{const p=pl(),n=prompt('Nouveau nom',p.name);if(!n?.trim())return;p.name=n.trim().slice(0,60);save();return route()}
+    case'pdel':if(confirm('Supprimer cette playlist ?')){S.playlists=S.playlists.filter(p=>p.id!==d.p);save();location.hash='#/library'}return;
+    case'rm':{const p=pl();p.tracks=p.tracks.filter(t=>t.id!==d.id);save();return route()}
+    case'art':return go('#/search/video/'+encodeURIComponent(d.n));
+    case'chan':return go(`#/channel/${d.id}/${encodeURIComponent(d.n)}`);
+    case'artfav':if(!S.artists.some(a=>a.n===d.n))S.artists.push({n:d.n,id:d.id||''});save();return toast('Artiste ajouté');
+    case'artrm':S.artists=S.artists.filter(a=>a.n!==d.n);save();return route();
+    case'hclear':if(confirm('Vider l’historique ?')){S.recents=[];save();route()}return;
+    case'stype':return cq?go(`#/search/${d.t}/${encodeURIComponent(cq)}`):(st=d.t,vSearch(st,'',rt));
+    case'ypl':toast('Chargement…');return playList(await plItems(d.id),0);
+  }}catch(err){toast(err.message)}
+});
+if(!FIREBASE.apiKey)route();

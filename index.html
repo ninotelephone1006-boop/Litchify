@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0c">
+<title>LITCHIFY</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="M15 15l6 6"/></symbol>
+<symbol id="i-lib" viewBox="0 0 24 24"><path d="M4 4v16M9 4v16M14 6l5 14"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M7 4l13 8-13 8z"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4h4v16H6zM14 4h4v16h-4z"/></symbol>
+<symbol id="i-prev" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 5h2v14H6zM20 5v14L9 12z"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M16 5h2v14h-2zM4 5v14l11-7z"/></symbol>
+<symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></symbol>
+<symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 01-3 3H3"/></symbol>
+<symbol id="i-repeat1" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 01-3 3H3M11 10l1.5-1v6"/></symbol>
+<symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 21s-8-5-8-11a5 5 0 018-4 5 5 0 018 4c0 6-8 11-8 11z"/></symbol>
+<symbol id="i-hearton" viewBox="0 0 24 24"><path fill="currentColor" d="M12 21s-8-5-8-11a5 5 0 018-4 5 5 0 018 4c0 6-8 11-8 11z"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+<symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 010 6"/></symbol>
+</defs></svg>
+<aside id="side">
+  <div class="logo">LITCHIFY</div>
+  <nav>
+    <a href="#/" data-r="home"><svg class="ic"><use href="#i-home"/></svg> Accueil</a>
+    <a href="#/search" data-r="search"><svg class="ic"><use href="#i-search"/></svg> Recherche</a>
+    <a href="#/library" data-r="library"><svg class="ic"><use href="#i-lib"/></svg> Bibliothèque</a>
+  </nav>
+  <div class="sub">Playlists <button data-act="pnew" title="Créer une playlist" aria-label="Créer une playlist"><svg class="ic"><use href="#i-plus"/></svg></button></div>
+  <div id="sidepl"></div>
+  <button id="auth" class="ghost">Connexion…</button>
+</aside>
+
+<main id="main">
+  <header class="top">
+    <form id="sf"><input id="q" type="search" placeholder="Titres, artistes, albums…" autocomplete="off" enterkeyhint="search"><button class="pill">Rechercher</button></form>
+  </header>
+  <div id="view"></div>
+</main>
+
+<nav id="tabs">
+  <a href="#/" data-r="home"><svg class="ic"><use href="#i-home"/></svg><span>Accueil</span></a>
+  <a href="#/search" data-r="search"><svg class="ic"><use href="#i-search"/></svg><span>Recherche</span></a>
+  <a href="#/library" data-r="library"><svg class="ic"><use href="#i-lib"/></svg><span>Biblio</span></a>
+</nav>
+
+<footer id="bar">
+  <div class="now"><img id="cov" alt="" hidden><div class="txt"><b id="tt">LITCHIFY</b><span id="ar">Choisis un titre</span></div><button id="favnow" data-act="fav-now" aria-label="Favori"><svg class="ic"><use href="#i-heart"/></svg></button></div>
+  <div class="ctl">
+    <div class="btns">
+      <button id="shuf" aria-label="Aléatoire"><svg class="ic"><use href="#i-shuffle"/></svg></button>
+      <button id="prev" aria-label="Précédent"><svg class="ic"><use href="#i-prev"/></svg></button>
+      <button id="play" class="big" aria-label="Lecture / pause"><svg class="ic"><use href="#i-play"/></svg></button>
+      <button id="next" aria-label="Suivant"><svg class="ic"><use href="#i-next"/></svg></button>
+      <button id="rep" aria-label="Répéter"><svg class="ic"><use href="#i-repeat"/></svg></button>
+    </div>
+    <div class="prog"><span id="cur">0:00</span><input id="seek" type="range" min="0" max="100" step="0.1" value="0"><span id="dur">0:00</span></div>
+  </div>
+  <div class="vol"><svg class="ic"><use href="#i-volume"/></svg><input id="volr" type="range" min="0" max="100" value="80"></div>
+</footer>
+
+<div id="vid"><div id="yt"></div></div>
+<dialog id="dlg"></dialog>
+<div id="toast"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
