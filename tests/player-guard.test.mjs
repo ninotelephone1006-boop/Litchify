@@ -53,20 +53,46 @@ test('démarrage muet par défaut : le son n’est rendu qu’une fois l’horlo
     assert.equal(r.action, null);
   }
 
-  // La musique démarre vraiment : le son revient (~1 s de confirmation).
+  // La musique démarre vraiment : le son revient après une courte confirmation.
   r = stepGuard(g, sample({ currentTime: 0.05 }), 1780);
   assert.equal(r.muted, true);
   r = stepGuard(g, sample({ currentTime: 0.70 }), 1860);
   assert.equal(r.muted, true);
-  let t = 1940;
+  let t = 1940, sawUnmute = false;
   for (const c of [0.05, 0.70, 1.40, 2.10, 2.80, 3.50]) {
     t += 80;
     r = stepGuard(g, sample({ currentTime: c }), t);
+    if (r.justUnmuted) sawUnmute = true;
   }
   assert.equal(r.verified, true);
   assert.equal(r.muted, false);
-  assert.equal(r.justUnmuted, true);
+  assert.equal(sawUnmute, true, 'le son doit être rendu dès la confirmation');
   assert.equal(g.realDur, 212.04);
+});
+
+test('démarrage rapide : le son revient en moins d’une seconde de lecture confirmée', () => {
+  // Régression du temps de mise en route : horloge qui avance + confirmation
+  // continue doivent suffire très vite (la pré-roll, elle, reste bloquée par
+  // son horloge figée, quel que soit ce délai).
+  const g = createGuard(1000);
+  let now = 1000, r;
+  for (let i = 0; i < 12; i++) {
+    now += 80;
+    r = stepGuard(g, sample({ currentTime: 0.05 + i * 0.08 }), now);
+    if (r.justUnmuted) break;
+  }
+  assert.equal(r.verified, true, 'la confirmation doit être rapide');
+  assert.equal(r.muted, false);
+  // ~0,3 s d'horloge + 150 ms de confirmation, échantillonnage de 80 ms :
+  // le son doit revenir avant 900 ms de lecture (aujourd'hui ~500 ms).
+  assert.ok(now - 1000 <= 900, `son rendu après ${now - 1000} ms`);
+  // Une horloge figée (pré-roll invisible) reste bloquée malgré cette rapidité.
+  const g2 = createGuard(5000);
+  for (let t = 5080; t <= 9000; t += 80) {
+    const rr = stepGuard(g2, sample({ currentTime: 0 }), t);
+    assert.equal(rr.muted, true);
+  }
+  assert.equal(g2.verified, false);
 });
 
 test('régression : métadonnées vides et buffering ne bloquent jamais la musique', () => {
@@ -221,7 +247,8 @@ test('pré-roll de 15 s (durée courte) : muette, avancée en fin de pub, son re
   assert.equal(r.muted, true);
   const res = playClean(g, 1700, 16, 0.02);
   assert.equal(res.r.muted, false);
-  assert.equal(res.r.justUnmuted, true);
+  assert.equal(res.r.verified, true, 'le son est rendu dès la confirmation');
+  assert.ok(g.realDur > 0);
 });
 
 test('signaux internes : getAdState() et verrou de seek détectent les pubs invisibles', () => {

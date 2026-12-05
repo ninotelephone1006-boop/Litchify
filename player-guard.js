@@ -37,10 +37,10 @@ export const GUARD_CONFIG = Object.freeze({
   durToleranceRatio: 0.08,     // tolérance proportionnelle (8 %) pour les écarts d'encodage/arrondi
   durToleranceMax: 30,         // plafond (s) de tolérance de durée
   handoffGraceMs: 1800,        // délai de grâce après changement de titre (postMessage asynchrone)
-  zeroDurFallbackMs: 500,      // attente max si getDuration() reste à 0 en lecture
+  zeroDurFallbackMs: 300,      // attente max si getDuration() reste à 0 en lecture
   seekMarginSec: 5,            // marge de recul keyframe lors d'un seek ou d'une reprise
-  minClockAdvanceSec: 0.6,     // horloge du morceau qui doit AVANCER avant de rendre le son
-  cleanConfirmMs: 250,         // temps mur minimal de lecture continue avant de rendre le son
+  minClockAdvanceSec: 0.3,     // horloge du morceau qui doit AVANCER avant de rendre le son
+  cleanConfirmMs: 150,         // temps mur minimal de lecture continue avant de rendre le son
   postAdConfirmMs: 500,        // lecture continue exigée après une pub (évite les fuites entre 2 pubs)
   postAdWindowMs: 5000,        // fenêtre pendant laquelle postAdConfirmMs s'applique après une pub
   seekDelayMs: 350,            // délai avant d'avancer en fin de pub (durée courte connue)
@@ -248,7 +248,10 @@ export function stepGuard(g, s, now, cfg = GUARD_CONFIG) {
   //    est verrouillé) alors qu'il vaut true sur le contenu ;
   //  - états 105..111 réservés aux pubs dans certains builds.
   const adApiState = !isLive && (s.adState === 1 || (typeof st === 'number' && st >= 105 && st <= 111));
-  if (s.seekLocked === false) {
+  // Le verrou ne s'accumule qu'en PLAYING : au démarrage, allowSeeking reste
+  // souvent à false pendant le buffering, ce qui provoquait une fausse pub puis
+  // un rechargement qui rallongeait fortement la mise en route.
+  if (s.seekLocked === false && playing) {
     if (!g.seekLockSince) g.seekLockSince = now;
   } else {
     g.seekLockSince = 0;
@@ -257,7 +260,7 @@ export function stepGuard(g, s, now, cfg = GUARD_CONFIG) {
     !isLive &&
     !adApiState &&
     s.seekLocked === false &&
-    (playing || buffering) &&
+    playing &&
     g.seekLockSince > 0 &&
     now - g.seekLockSince >= cfg.seekLockMs &&
     now - g.loadedAt >= cfg.seekLockGraceMs;
@@ -336,9 +339,12 @@ export function stepGuard(g, s, now, cfg = GUARD_CONFIG) {
     // Fin de morceau puis lecture : rejoue le morceau au lieu de sauter le titre.
     if (g.forcedAd) g.forcedAd = false;
 
-    if (playing && s.silent === true) {
+    if (playing && s.silent === true && g.verified) {
       // Des rouages de pub tournent dans l'iframe alors que le son est rendu :
       // coupure immédiate, la musique ne sera rétablie qu'après leur disparition.
+      // Avant la première vérification, le garde est déjà muet : ce signal ne
+      // ferait que retarder le démarrage (rAF ralenti par l'économie d'énergie),
+      // on ne l'applique donc qu'une fois la vraie musique confirmée.
       g.muted = true;
       g.clockMark = null;
       g.cleanSince = 0;

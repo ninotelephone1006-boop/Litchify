@@ -1,9 +1,9 @@
 import {YT_KEY,FIREBASE,AUDIO_PROXY} from './config.js';
 import {createAudioEngine,streamUrl} from './audio-engine.js';
 import {GUARD_CONFIG,createGuard,stepGuard,guardSeek,markReload,resumePosition,noteEnded} from './player-guard.js';
-import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import {getAuth,onAuthStateChanged,signInAnonymously,GoogleAuthProvider,signInWithPopup,signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import {getFirestore,doc,getDoc,setDoc} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+/* Firebase est importé EN DIFFÉRÉ (uniquement si configuré) : les imports
+   statiques gstatic bloquaient l'exécution du module, donc le montage du
+   lecteur YouTube et le premier clic sur un titre. */
 
 /* ---------- utilitaires ---------- */
 const ic=n=>`<svg class="ic"><use href="#i-${n}"/></svg>`;
@@ -19,17 +19,23 @@ const cached=(k,f)=>C[k]||(C[k]=f().catch(e=>{delete C[k];throw e}));
 /* ---------- données : localStorage + Firebase ---------- */
 const LS='litchify:v1',blank=()=>({recents:[],favs:[],playlists:[],artists:[],searches:[]});
 let S={...blank(),...JSON.parse(localStorage.getItem(LS)||'{}')},auth,db,uid,st_;
+let FB=null,doc=null,setDoc=null;   // remplis par l'import différé de Firebase
 function save(){localStorage.setItem(LS,JSON.stringify(S));clearTimeout(st_);if(db&&uid)st_=setTimeout(()=>setDoc(doc(db,'users',uid),S).catch(console.error),800)}
-function authUI(u){const b=$('#auth');b.textContent=u&&!u.isAnonymous?`Déconnexion (${(u.displayName||u.email||'').split(' ')[0]})`:'Se connecter avec Google';b.onclick=()=>u&&!u.isAnonymous?signOut(auth):signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>toast(e.message))}
-if(FIREBASE.apiKey){try{
-  const app=initializeApp(FIREBASE);auth=getAuth(app);db=getFirestore(app);
-  onAuthStateChanged(auth,async u=>{
-    if(!u)return signInAnonymously(auth).catch(console.error);
+function authUI(u){const b=$('#auth');b.textContent=u&&!u.isAnonymous?`Déconnexion (${(u.displayName||u.email||'').split(' ')[0]})`:'Se connecter avec Google';b.onclick=()=>u&&!u.isAnonymous?(FB&&FB.signOut(auth)):(FB&&FB.signInWithPopup(auth,new FB.GoogleAuthProvider()).catch(e=>toast(e.message)))}
+if(FIREBASE.apiKey)(async()=>{try{
+  const app=(await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js')).initializeApp(FIREBASE);
+  FB=await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js');
+  const F=await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js');
+  doc=F.doc;setDoc=F.setDoc;
+  auth=FB.getAuth(app);db=F.getFirestore(app);
+  FB.onAuthStateChanged(auth,async u=>{
+    if(!u)return FB.signInAnonymously(auth).catch(console.error);
     uid=u.uid;authUI(u);
-    try{const s=await getDoc(doc(db,'users',uid));if(s.exists()){S={...blank(),...s.data()};localStorage.setItem(LS,JSON.stringify(S))}else save()}catch(e){console.error(e);toast('Firebase : '+e.code)}
+    try{const s=await F.getDoc(doc(db,'users',uid));if(s.exists()){S={...blank(),...s.data()};localStorage.setItem(LS,JSON.stringify(S))}else save()}catch(e){console.error(e);toast('Firebase : '+e.code)}
     route();
   });
-}catch(e){console.warn('Firebase indisponible',e)}}else{$('#auth').textContent='Mode local (Firebase non configuré)';$('#auth').disabled=true}
+}catch(e){console.warn('Firebase indisponible',e)}})();
+else{$('#auth').textContent='Mode local (Firebase non configuré)';$('#auth').disabled=true}
 
 /* ---------- API YouTube Data v3 ---------- */
 async function api(p,q){
@@ -235,11 +241,12 @@ function switchHost(nextIdx){
   hostIdx=nextIdx;ready=false;appliedMute=null;
   if(Q[qi])setLoading(true);
   try{P?.destroy?.()}catch{}
+  P=null;
   const wrap=$('#vid');if(wrap)wrap.innerHTML='<div id="yt"></div>';
   mountPlayer();
 }
 function mountPlayer(){
-  if(!window.YT?.Player)return;
+  if(!window.YT?.Player||P)return;   // P : jamais deux players (API prête avant le module)
   clearTimeout(readyTimer);
   const pv={controls:0,rel:0,fs:0,iv_load_policy:3,disablekb:1,cc_load_policy:0,playsinline:1,hl:'fr',mute:1};
   if(location.protocol==='http:'||location.protocol==='https:')pv.origin=location.origin;
@@ -354,12 +361,19 @@ function mountAudioEngine(){
     try{P.loadVideoById(start>0?{videoId:Q[qi].id,startSeconds:start}:Q[qi].id)}catch{}
   }
 }
-if(AUDIO_PROXY)mountAudioEngine();
-else if(window.YT?.Player)mountPlayer();
-else{
+function injectYTApi(){
   const s=Object.assign(document.createElement('script'),{src:'https://www.youtube.com/iframe_api'});
   s.onerror=()=>toast('Impossible de charger le lecteur YouTube');
   document.head.append(s);
+}
+if(AUDIO_PROXY)mountAudioEngine();
+else if(window.YT?.Player)mountPlayer();
+else{
+  /* index.html précharge l'API (drapeau __ytTag) en parallèle du module : le
+     lecteur démarre dès que l'API est prête, même pour un premier clic très
+     rapide. Repli si la page ne le fait pas ou si ce premier essai a échoué. */
+  window.__ytFailed=()=>{if(P||usingAudio||window.__ytRetried)return;window.__ytRetried=1;injectYTApi()};
+  if(!window.__ytTag||window.__ytApiFailed)window.__ytFailed();
 }
 const isFav=id=>S.favs.some(x=>x.id===id);
 const favnow=()=>{const t=Q[qi],on=!!t&&isFav(t.id),b=$('#favnow');b.innerHTML=ic(on?'hearton':'heart');b.classList.toggle('on',on);const nb=$('#npfav');if(nb){nb.innerHTML=ic(on?'hearton':'heart');nb.classList.toggle('on',on)}};
@@ -378,6 +392,10 @@ function load(){
   guard.realDur=realDurs[t.id]||0;    // avance la protection anti-pub dès le 1er démarrage
   guard.endedAt=0;
   lastRate=1;try{P?.setPlaybackRate?.(1)}catch{}
+  /* Sonde d'activité de l'iframe remise à zéro à chaque titre : sinon un rAF
+     ralenti sur le titre précédent (économie d'énergie) garderait le nouveau
+     titre « silencieux » et retarderait encore plus le démarrage du son. */
+  iframeRafCount=0;iframeRafAt=0;iframeBusy=false;iframeLowStreak=0;
   applyMute(true,true,now,false,true);
   $('#vid').classList.add('on');document.body.classList.add('has');
   $('#cov').src=t.th;$('#cov').hidden=false;$('#tt').textContent=t.t;$('#ar').textContent=t.a;document.title=t.t+' · LITCHIFY';
