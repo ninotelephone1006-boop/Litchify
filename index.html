@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="theme-color" content="#0a0a0c">
 <title>LITCHIFY</title>
 <link rel="stylesheet" href="style.css">
@@ -29,7 +30,6 @@
 <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 010 6"/></symbol>
 <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></symbol>
 <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
-<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></symbol>
 </defs></svg>
 <aside id="side">
   <div class="logo">LITCHIFY</div>
@@ -57,7 +57,7 @@
 </nav>
 
 <footer id="bar">
-  <div class="now"><img id="cov" alt="" hidden title="Ouvrir la lecture en cours"><div class="txt" title="Ouvrir la lecture en cours"><b id="tt">LITCHIFY</b><span id="ar">Choisis un titre</span></div><span id="adbadge" class="adbadge" hidden><svg class="ic"><use href="#i-shield"/></svg> Pub bloquée · saut auto</span><button id="favnow" data-act="fav-now" aria-label="Favori"><svg class="ic"><use href="#i-heart"/></svg></button><button id="expand" aria-label="Ouvrir la lecture en cours" title="Lecture en cours"><svg class="ic"><use href="#i-expand"/></svg></button></div>
+  <div class="now"><img id="cov" alt="" hidden title="Ouvrir la lecture en cours"><div class="txt" title="Ouvrir la lecture en cours"><b id="tt">LITCHIFY</b><span id="ar">Choisis un titre</span></div><button id="favnow" data-act="fav-now" aria-label="Favori"><svg class="ic"><use href="#i-heart"/></svg></button><button id="expand" aria-label="Ouvrir la lecture en cours" title="Lecture en cours"><svg class="ic"><use href="#i-expand"/></svg></button></div>
   <div class="ctl">
     <div class="btns">
       <button id="shuf" aria-label="Aléatoire"><svg class="ic"><use href="#i-shuffle"/></svg></button>
@@ -71,13 +71,12 @@
   <div class="vol"><svg class="ic"><use href="#i-volume"/></svg><input id="volr" type="range" min="0" max="100" value="80"></div>
 </footer>
 
-<!-- Moteur YouTube caché hors écran : aucune UI YouTube visible, seule l'interface Litchify pilote la lecture -->
+<!-- Moteur YouTube invisible derrière l'interface Litchify (200×200 dans le viewport pour éviter la mise en veille navigateur) -->
 <div id="vid" aria-hidden="true"><div id="yt"></div></div>
 
 <div id="np" role="dialog" aria-modal="true" aria-label="Lecture en cours" hidden>
   <div class="npbg"><img id="npbgimg" alt=""></div>
   <button id="npclose" class="npicon" aria-label="Fermer la lecture en cours"><svg class="ic"><use href="#i-chev"/></svg></button>
-  <span id="npad" class="adbadge big" hidden><svg class="ic"><use href="#i-shield"/></svg> Publicité bloquée — reprise automatique du titre…</span>
   <img id="npcov" alt="">
   <div class="nptxt"><b id="nptt"></b><span id="npar"></span></div>
   <div class="npprog"><span id="npcur">0:00</span><input id="npseek" type="range" min="0" max="100" step="0.1" value="0" aria-label="Progression"><span id="npdur">0:00</span></div>
@@ -89,7 +88,6 @@
     <button id="nprep" aria-label="Répéter"><svg class="ic"><use href="#i-repeat"/></svg></button>
   </div>
   <div class="npvol"><svg class="ic"><use href="#i-volume"/></svg><input id="npvolr" type="range" min="0" max="100" value="80" aria-label="Volume"><button id="npfav" aria-label="Favori"><svg class="ic"><use href="#i-heart"/></svg></button></div>
-  <p class="npnote">Audio uniquement — aucune interface YouTube. Anti-pub actif : son coupé avant le démarrage, pubs détectées et sautées ou contournées automatiquement, volume rétabli uniquement sur le vrai titre.</p>
 </div>
 <dialog id="dlg"></dialog>
 <div id="toast"></div>
