@@ -1,5 +1,5 @@
 import {YT_KEY,FIREBASE} from './config.js';
-import {GUARD_CONFIG,createGuard,stepGuard,guardSeek,markReload,resumePosition} from './player-guard.js';
+import {GUARD_CONFIG,createGuard,stepGuard,guardSeek,markReload,resumePosition,noteEnded} from './player-guard.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInAnonymously,GoogleAuthProvider,signInWithPopup,signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {getFirestore,doc,getDoc,setDoc} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
@@ -51,6 +51,16 @@ let directAudio=isIOS,userPaused=false;
 let guard=createGuard(0,0,{startMuted:!directAudio});
 let appliedMute=null,muteCmdAt=0,unmuteAttemptAt=0,unmuteRetries=0,uiTick=0,errStreak=0,loadSeq=0;
 const curVol=()=>+($('#volr')?.value??80);
+/* Diagnostic discret (console uniquement) : ?debug=1 affiche chaque décision du filtre. */
+const debugAd=/[?&]debug=1\b/.test(location.search);
+let adLog=0;
+const logAd=(...a)=>{if(debugAd&&adLog++<120)console.info('%c[anti-pub]','color:#ffd60a',...a)};
+/* Durées de morceaux déjà confirmées (localStorage) : permet de reconnaître une pub
+   de 30 s pour un morceau qui dure 3 min, même si la durée API est absente. */
+const DURKEY='litchify:durs';
+let realDurs={};
+try{realDurs=JSON.parse(localStorage.getItem(DURKEY)||'{}')||{}}catch{realDurs={}}
+function rememberDur(t,d){if(!t?.id||!(d>0))return;if(realDurs[t.id]&&Math.abs(realDurs[t.id]-d)<4)return;realDurs[t.id]=Math.round(d*10)/10;const keys=Object.keys(realDurs);if(keys.length>400)keys.slice(0,keys.length-400).forEach(k=>delete realDurs[k]);try{localStorage.setItem(DURKEY,JSON.stringify(realDurs))}catch{}}
 const setPlayIcons=playing=>{const h=ic(playing?'pause':'play');$('#play').innerHTML=h;const b=$('#npplay');if(b)b.innerHTML=h};
 const setLoading=on=>{['#play','#npplay'].forEach(s=>$(s)?.classList.toggle('loading',on))};
 const setText=(sel,v)=>{const e=$(sel);if(e&&e.textContent!==v)e.textContent=v};
@@ -74,17 +84,50 @@ function applyMute(m,force=false,now=performance.now(),playing=false,fromUser=fa
     try{P.unMute();P.setVolume(curVol())}catch{}
   }
 }
+const videoIdOf=u=>{try{return u?new URL(u).searchParams.get('v')||'':''}catch{return ''}};
 function getLoadedVideoId(vd){
+  // getVideoData() n'est pas documenté et peut manquer ou mentir : getVideoUrl()
+  // reste la source officielle. Les implémentations ne remplacent pas toujours
+  // l'URL pendant une pub, mais quand elles le font, c'est le signal le plus sûr
+  // (cas d'une pub dont l'horloge avance comme si c'était le morceau).
+  const urlId=videoIdOf(P.getVideoUrl?.()||'');
   if(vd?.video_id)return vd.video_id;
-  try{const u=P.getVideoUrl?.();if(u)return new URL(u).searchParams.get('v')||''}catch{}
-  return '';
+  return urlId;
+}
+/* Diagnostic d'activité de l'iframe (cross-origin) : pendant une pub, le rendu
+   de l'iframe reste actif même son coupé. On mesure le débit réel de rAF dans
+   l'iframe ; un débit qui s'effondre sous 20 img/s alors que l'API ne signale
+   rien est un indice de pub. (Sans effet si le navigateur refroidit l'iframe.) */
+let iframeRafCount=0,iframeRafAt=0,iframeBusy=false;
+function probeIframeActivity(){
+  if(!ready)return;
+  const win=P?.getIframe?.()?.contentWindow;
+  if(!win||typeof win.requestAnimationFrame!=='function')return;
+  if(!iframeRafAt){iframeRafAt=performance.now();iframeRafCount=0;}
+  try{
+    for(let i=0;i<4;i++)win.requestAnimationFrame(()=>{iframeRafCount++});
+  }catch{}
+  const dt=performance.now()-iframeRafAt;
+  if(dt>=1000){
+    iframeBusy=iframeRafCount/dt<20;
+    iframeRafCount=0;iframeRafAt=performance.now();
+  }
 }
 function readSample(){
   const t=Q[qi];if(!t)return null;
   let vd={},st=-1,d=0,c=0;
   try{vd=P.getVideoData?.()||{}}catch{}
   try{st=P.getPlayerState();d=P.getDuration()||0;c=P.getCurrentTime()||0}catch{}
-  return{state:st,duration:d,currentTime:c,videoId:getLoadedVideoId(vd),expectedId:t.id,expectedDur:t.d||0,isAd:Boolean(vd.isAd),isLive:Boolean(t.live)};
+  // Signaux internes du player, utilisés par de vrais lecteurs pour repérer les pubs :
+  // getAdState() et playerInfo.progressState.allowSeeking (verrouillé pendant une pub).
+  let adState=0,seekLocked=null;
+  try{if(typeof P.getAdState==='function')adState=Number(P.getAdState())||0}catch{}
+  try{
+    const ps=P.playerInfo?.progressState;
+    if(ps&&typeof ps.allowSeeking==='boolean')seekLocked=ps.allowSeeking;
+    else if(typeof P.getAllowSeeking==='function')seekLocked=Boolean(P.getAllowSeeking());
+  }catch{}
+  return{state:st,duration:d,currentTime:c,videoId:getLoadedVideoId(vd),urlId:videoIdOf(P.getVideoUrl?.()||''),expectedId:t.id,expectedDur:t.d||0,isAd:Boolean(vd.isAd)||adState===1,adState,seekLocked,silent:iframeBusy,isLive:Boolean(t.live)};
 }
 function updateProgress(r){
   const t=Q[qi];if(!t)return;
@@ -96,10 +139,41 @@ function updateProgress(r){
     try{navigator.mediaSession.setPositionState({duration:d,playbackRate:1,position:Math.min(c,d)})}catch{}
   }
 }
+/* Fin de morceau différée : les pubs post-roll (YouTube bascule alors en PLAYING
+   puis éventuellement en ENDED) ne doivent ni couper la musique ni sauter le titre. */
+let endTimer=null,endSeq=0;
+function markEnded(now){
+  clearTimeout(endTimer);
+  const seq=++endSeq;
+  endTimer=setTimeout(()=>settleEnded(seq),Math.max(250,GUARD_CONFIG.postAdConfirmMs+150));
+}
+function settleEnded(seq){
+  if(seq!==endSeq||!ready||!Q[qi])return;
+  const st=P?.getPlayerState?.();
+  if(st===1||st===3)return;                 // une lecture (pub ou musique) a repris : pas la fin
+  const now=performance.now();
+  const recentAd=guard.adActive||(now-guard.lastAdAt<GUARD_CONFIG.postAdWindowMs);
+  if(recentAd&&guard.reloads<GUARD_CONFIG.maxReloads){
+    // Une pub a été jouée en fin de morceau : on revient proprement au titre
+    // (reprise muette) et on laisse la vraie fin suivre, sans sauter de piste.
+    logAd('pub de fin de morceau, reprise du titre');
+    reloadBypass();
+    return;
+  }
+  if(!guard.verified&&guard.lastAdAt===-Infinity)return;  // le lecteur n'a jamais démarré
+  if(st!==0)return;                         // ni fin ni relecture : on ne touche à rien
+  if(rep===2){guardSeek(guard,0,now,false);try{P.seekTo(0,true);P.playVideo()}catch{}}
+  else next(true);
+}
 function tickGuard(){
   if(!ready||!P||!Q[qi]||typeof P.getDuration!=='function')return;
+  probeIframeActivity();
   const s=readSample();if(!s)return;
   const now=performance.now(),r=stepGuard(guard,s,now);
+  if(s.state===1){endSeq++;clearTimeout(endTimer)}   // une lecture reprend : ce n'était pas la fin
+  if(r.justBlocked)logAd('pub détectée',guard.adKind,'durée lecteur',s.duration.toFixed(1),'durée morceau',(guard.realDur||s.expectedDur||0).toFixed(1));
+  if(r.justUnmuted)logAd('musique confirmée, son rétabli', {dur:guard.realDur});
+  if(r.verified&&guard.realDur>0)rememberDur(Q[qi],guard.realDur);
   applyMute(r.muted,false,now,s.state===1,false);
   if(r.action?.type==='seek-end'){
     try{P.seekTo(r.action.to,true)}catch{}
@@ -114,6 +188,7 @@ function tickGuard(){
 }
 function reloadBypass(){
   if(!ready||!Q[qi])return;
+  endSeq++;clearTimeout(endTimer);
   const now=performance.now(),start=markReload(guard,resumePosition(guard,Q[qi].d),now);
   applyMute(true,true,now,false,false);
   try{P.loadVideoById({videoId:Q[qi].id,startSeconds:start})}catch{}
@@ -169,15 +244,13 @@ function mountPlayer(){
       if(e.data===0){
         if(!Q.length||!guard.sawTransition)return;
         setLoading(false);
-        const recentAd=guard.adActive||(now-guard.lastAdAt<GUARD_CONFIG.postAdWindowMs);
-        if(!recentAd&&(guard.verified||guard.lastAdAt===-Infinity)){
-          if(rep===2){guardSeek(guard,0,now,false);try{P.seekTo(0,true);P.playVideo()}catch{}}
-          else next(true);
-        }else if(recentAd&&guard.reloads<GUARD_CONFIG.maxReloads){
-          const t=Q[qi],seq=loadSeq,wait=Math.max(0,GUARD_CONFIG.reloadCooldownMs-(now-guard.lastReloadAt));
-          if(!wait)reloadBypass();
-          else setTimeout(()=>{if(ready&&seq===loadSeq&&Q[qi]===t&&guard.muted&&P.getPlayerState()===0)reloadBypass()},wait+40);
-        }
+        // YouTube enchaîne très souvent une pub APRÈS le morceau (post-roll) en
+        // ré-affichant l'état PLAYING : on ne saute donc pas le titre tout de suite.
+        // On attend quelques instants ; si une lecture reprend, ce n'est pas la fin.
+        // Le morceau ne se termine vraiment qu'une fois la pub passée en silence
+        // (voir settleEnded()).
+        noteEnded(guard,now,P.getDuration?.()||Q[qi]?.d||0);
+        markEnded(now);
         return;
       }
       tickGuard();
@@ -218,10 +291,15 @@ function load(){
   const t=Q[qi];if(!t)return;
   const prevId=currentId&&currentId!==t.id?currentId:'';
   currentId=t.id;
-  loadSeq++;
+  loadSeq++;endSeq++;clearTimeout(typeof endTimer!=='undefined'?endTimer:0);
   userPaused=false;unmuteAttemptAt=0;unmuteRetries=0;
   const now=performance.now();
-  guard=createGuard(now,0,{startMuted:!directAudio,prevVideoId:prevId,isLive:!!t.live});
+  // Après une pub, on démarre muet même sur iPhone/Safari : la plupart des pubs
+  // n'attendent pas le geste utilisateur, et le son est rendu dès la vraie musique.
+  const recentAd = directAudio && now-guard.lastAdAt < 10*60*1000;
+  guard=createGuard(now,0,{startMuted:!directAudio||recentAd,prevVideoId:prevId,isLive:!!t.live});
+  guard.realDur=realDurs[t.id]||0;    // avance la protection anti-pub dès le 1er démarrage
+  guard.endedAt=0;
   applyMute(guard.muted,true,now,false,true);
   $('#vid').classList.add('on');document.body.classList.add('has');
   $('#cov').src=t.th;$('#cov').hidden=false;$('#tt').textContent=t.t;$('#ar').textContent=t.a;document.title=t.t+' · LITCHIFY';
@@ -266,8 +344,11 @@ function seekSec(target){
   const now=performance.now();
   guardSeek(guard,to,now,cancelAd);
   if(cancelAd){
+    // Pendant une pub : recharge le titre à la position choisie (compté comme
+    // contournement pour que le moteur ne boucle pas).
+    const start=markReload(guard,to,now);
     applyMute(guard.muted,true,now,false,true);
-    try{P.loadVideoById({videoId:Q[qi].id,startSeconds:to})}catch{}
+    try{P.loadVideoById({videoId:Q[qi].id,startSeconds:start})}catch{}
   }else{
     try{P.seekTo(to,true)}catch{}
     updateProgress({duration:d,displayTime:to,verified:guard.verified,ad:false});
