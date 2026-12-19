@@ -841,6 +841,9 @@
     $$(".play-btn[data-play-id]").forEach((btn) => {
       const id = btn.dataset.playId;
       const on = id === currentId && playing;
+      const state = on ? "1" : "0";
+      if (btn.dataset.state === state) return;
+      btn.dataset.state = state;
       btn.innerHTML = on ? ICON_PAUSE : ICON_PLAY;
       const title = btn.dataset.title || "";
       btn.setAttribute("aria-label", (on ? "Mettre en pause " : "Lire ") + title);
@@ -853,25 +856,48 @@
     updatePlayerOverlay();
   }
 
+  let lastCurText = null;
+  let lastDurText = null;
+  let progressRaf = null;
   function updateProgress() {
     const d = audio.duration;
-    const pct = currentId && isFinite(d) && d > 0 ? Math.min(100, Math.max(0, (audio.currentTime / d) * 100)) : 0;
-    if (mpFill) mpFill.style.width = pct + "%";
+    const ct = audio.currentTime;
+    const pct = currentId && isFinite(d) && d > 0 ? Math.min(100, Math.max(0, (ct / d) * 100)) : 0;
+    const pctStr = pct.toFixed(2) + "%";
+    if (mpFill) mpFill.style.width = pctStr;
+    if (playerFill) playerFill.style.width = pctStr;
     if (mpProgress && currentId) {
-      mpProgress.setAttribute("aria-valuetext", fmtTime(audio.currentTime) + " sur " + fmtTime(isFinite(d) ? d : 0));
+      mpProgress.setAttribute("aria-valuetext", fmtTime(ct) + " sur " + fmtTime(isFinite(d) ? d : 0));
     }
-    if (playerFill) playerFill.style.width = pct + "%";
-    if (playerCur) playerCur.textContent = fmtTime(audio.currentTime);
-    if (playerDur) playerDur.textContent = fmtTime(isFinite(d) ? d : 0);
+    const curText = fmtTime(ct);
+    if (playerCur && curText !== lastCurText) { playerCur.textContent = curText; lastCurText = curText; }
+    const durText = fmtTime(isFinite(d) ? d : 0);
+    if (playerDur && durText !== lastDurText) { playerDur.textContent = durText; lastDurText = durText; }
+  }
+  /* La barre avance en continu, image par image, pendant la lecture */
+  function progressLoop() {
+    progressRaf = null;
+    if (!currentId || audio.paused) return;
+    updateProgress();
+    progressRaf = requestAnimationFrame(progressLoop);
+  }
+  function startProgressLoop() {
+    if (!progressRaf && !audio.paused) progressRaf = requestAnimationFrame(progressLoop);
+  }
+  function stopProgressLoop() {
+    if (progressRaf) { cancelAnimationFrame(progressRaf); progressRaf = null; }
   }
 
   function updatePlayerOverlay() {
     const t = currentTrack();
     if (!playerOverlay) return;
     if (!t) return;
-    if (playerCover) playerCover.innerHTML = coverInner(t);
-    if (playerTitle) playerTitle.textContent = t.title;
-    if (playerArtist) playerArtist.textContent = t.artist;
+    if (playerShownId !== t.id) {
+      playerShownId = t.id;
+      if (playerCover) playerCover.innerHTML = coverInner(t);
+      if (playerTitle) playerTitle.textContent = t.title;
+      if (playerArtist) playerArtist.textContent = t.artist;
+    }
     if (playerToggle) {
       const playing = !audio.paused;
       playerToggle.classList.toggle("is-paused", !playing);
@@ -898,14 +924,18 @@
   let morphP = 0;
   let morphGeo = null;
   let morphAnim = null;
+  let morphRaf = null;
+  let morphQueued = 0;
   let miniDrag = null;
   let sheetDrag = null;
   let suppressMiniClick = false;
+  let miniShownId = null;
+  let playerShownId = null;
 
   function clamp01(v) { return Math.min(1, Math.max(0, v)); }
   function lerp(a, b, p) { return a + (b - a) * p; }
   function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
-  function easeInCubic(t) { return t * t * t; }
+  function easeOutQuart(t) { return 1 - Math.pow(1 - t, 4); }
 
   function clearMorphInline() {
     if (playerSheetBg) playerSheetBg.style.cssText = "";
@@ -923,8 +953,9 @@
   /* Mesure la position de la barre et la position finale de la page */
   function captureMorphGeo() {
     clearMorphInline();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const sheetR = playerSheet ? playerSheet.getBoundingClientRect() : null;
+    const vw = sheetR && sheetR.width ? sheetR.width : window.innerWidth;
+    const vh = sheetR && sheetR.height ? sheetR.height : window.innerHeight;
     const miniR = miniPlayer.getBoundingClientRect();
     const thumbR = mpThumb.getBoundingClientRect();
     const miniTitleR = mpTitle.getBoundingClientRect();
@@ -962,15 +993,14 @@
     const e = clamp01(p);
     if (playerSheetBg) {
       const r = g.miniR;
-      playerSheetBg.style.left = lerp(r.left, 0, e) + "px";
-      playerSheetBg.style.top = lerp(r.top, 0, e) + "px";
-      playerSheetBg.style.width = lerp(r.width, g.vw, e) + "px";
-      playerSheetBg.style.height = lerp(r.height, g.vh, e) + "px";
-      playerSheetBg.style.borderRadius = lerp(16, 0, e) + "px";
-      const solid = Math.round((1 - e) * 1000) / 1000;
-      playerSheetBg.style.background =
-        "linear-gradient(rgba(28,23,30," + solid + "), rgba(28,23,30," + solid + ")), " +
-        "linear-gradient(180deg, #3f2f2c 0%, #261c1c 42%, #0d0b0c 100%)";
+      /* Fond animé uniquement par transform (processeur graphique) */
+      const ax = lerp(r.width / g.vw, 1, e);
+      const ay = lerp(r.height / g.vh, 1, e);
+      playerSheetBg.style.transform =
+        "translate3d(" + lerp(r.left, 0, e) + "px," + lerp(r.top, 0, e) + "px,0) scale(" + ax + "," + ay + ")";
+      const rad = 16 * (1 - e);
+      playerSheetBg.style.borderRadius = rad < 0.05 ? "0px" : (rad / ax) + "px / " + (rad / ay) + "px";
+      playerSheetBg.style.setProperty("--solid", String(1 - e));
     }
     if (playerCover) {
       const s = lerp(g.cover.scale, 1, e);
@@ -1000,13 +1030,36 @@
     if (playerOverlayBackdrop) playerOverlayBackdrop.style.opacity = String(e);
   }
 
+  function cancelScheduledMorph() {
+    if (morphRaf) { cancelAnimationFrame(morphRaf); morphRaf = null; }
+  }
   function stopMorphAnim() {
+    cancelScheduledMorph();
     if (morphAnim) { cancelAnimationFrame(morphAnim); morphAnim = null; }
   }
+  /* Une seule application par image, même si le doigt bouge plusieurs fois */
+  function scheduleMorph(p) {
+    morphQueued = p;
+    if (morphRaf) return;
+    morphRaf = requestAnimationFrame(() => {
+      morphRaf = null;
+      applyMorph(morphQueued);
+    });
+  }
 
-  function tweenMorph(target, duration, ease, done) {
+  /* Animation douce : la durée suit la distance restante et la vitesse du geste */
+  function tweenMorph(target, baseDuration, ease, done, startSpeed) {
     stopMorphAnim();
     const start = morphP;
+    if (reducedMotion.matches) {
+      morphP = target;
+      applyMorph(morphP);
+      if (done) done();
+      return;
+    }
+    const delta = Math.abs(target - start);
+    const kick = Math.min(1, Math.abs(startSpeed || 0) / 0.9);
+    const duration = Math.max(140, baseDuration * (0.4 + 0.6 * delta) * (1 - 0.35 * kick));
     const t0 = performance.now();
     function step(now) {
       const t = Math.min(1, (now - t0) / duration);
@@ -1023,7 +1076,7 @@
     morphAnim = requestAnimationFrame(step);
   }
 
-  function openPlayerOverlay(startP) {
+  function openPlayerOverlay(startP, startSpeed) {
     if (!currentId || !playerOverlay || !miniPlayer) return;
     stopMorphAnim();
     updatePlayerOverlay();
@@ -1037,16 +1090,16 @@
       morphP = typeof startP === "number" ? clamp01(startP) : 0;
       applyMorph(morphP);
     }
-    tweenMorph(1, 320, easeOutCubic, () => {
+    tweenMorph(1, 380, easeOutQuart, () => {
       if (!overlayOpen) return;
       playerOverlay.classList.add("is-open");
       clearMorphInline();
       morphGeo = null;
       morphP = 1;
-    });
+    }, startSpeed);
   }
 
-  function closePlayerOverlay() {
+  function closePlayerOverlay(startSpeed) {
     if (!playerOverlay) return;
     stopMorphAnim();
     overlayOpen = false;
@@ -1062,14 +1115,14 @@
     }
     playerOverlay.classList.remove("is-open");
     applyMorph(morphP);
-    tweenMorph(0, 280, easeInCubic, () => {
+    tweenMorph(0, 340, easeOutCubic, () => {
       if (overlayOpen) return;
       playerOverlay.classList.remove("is-open");
       playerOverlay.hidden = true;
       clearMorphInline();
       morphGeo = null;
       morphP = 0;
-    });
+    }, startSpeed);
   }
 
   function updateMiniPlayer() {
@@ -1085,9 +1138,12 @@
       }, 280);
       return;
     }
-    if (mpThumb) mpThumb.innerHTML = coverInner(t);
-    if (mpTitle) mpTitle.textContent = t.title;
-    if (mpArtist) mpArtist.textContent = t.artist;
+    if (miniShownId !== t.id) {
+      miniShownId = t.id;
+      if (mpThumb) mpThumb.innerHTML = coverInner(t);
+      if (mpTitle) mpTitle.textContent = t.title;
+      if (mpArtist) mpArtist.textContent = t.artist;
+    }
     const playing = !audio.paused;
     if (mpToggle) {
       mpToggle.classList.toggle("is-paused", !playing);
@@ -1206,6 +1262,7 @@
   }
 
   function stopPlayback() {
+    stopProgressLoop();
     audio.pause();
     try { audio.removeAttribute("src"); audio.load(); } catch (e) { /* ignore */ }
     currentId = null;
@@ -1219,17 +1276,19 @@
     updatePlayButtons();
   }
 
-  audio.addEventListener("play", () => { updateMiniPlayer(); updatePlayButtons(); });
-  audio.addEventListener("pause", () => { updateMiniPlayer(); updatePlayButtons(); });
+  audio.addEventListener("play", () => { updateMiniPlayer(); updatePlayButtons(); startProgressLoop(); });
+  audio.addEventListener("pause", () => { stopProgressLoop(); updateProgress(); updateMiniPlayer(); updatePlayButtons(); });
   audio.addEventListener("playing", () => {
     // une écoute réelle a démarré : on la garde en tête des écoutes récentes
     if (currentId) addRecent(currentId);
     updateMiniPlayer();
     updatePlayButtons();
+    startProgressLoop();
   });
   audio.addEventListener("timeupdate", updateProgress);
   audio.addEventListener("loadedmetadata", updateProgress);
   audio.addEventListener("ended", () => {
+    stopProgressLoop();
     if (!currentId) return;
     if (repeatMode === 2) { playTrack(currentId); return; }
     if (shuffleOn) {
@@ -1247,6 +1306,7 @@
   });
   audio.addEventListener("error", () => {
     if (currentId) {
+      stopProgressLoop();
       toast("Impossible de lire ce fichier", true);
       stopPlayback();
     }
@@ -1302,7 +1362,7 @@
       if (!morphGeo) return;
       const dist = Math.max(120, morphGeo.miniR.top * 0.6);
       morphP = clamp01(dy / dist);
-      applyMorph(morphP);
+      scheduleMorph(morphP);
       e.preventDefault();
     });
     const endMiniDrag = (e) => {
@@ -1314,8 +1374,8 @@
       const v = dy / Math.max(1, performance.now() - g.t);
       const cancelled = e && e.type === "pointercancel";
       const shouldOpen = !cancelled && (morphP > 0.25 || v > 0.4);
-      if (shouldOpen) openPlayerOverlay(morphP);
-      else closePlayerOverlay();
+      if (shouldOpen) openPlayerOverlay(morphP, v);
+      else closePlayerOverlay(v);
       setTimeout(() => { suppressMiniClick = false; }, 150);
     };
     miniPlayer.addEventListener("pointerup", endMiniDrag);
@@ -1349,7 +1409,7 @@
       const dist = Math.max(160, morphGeo.miniR.top);
       morphP = clamp01(1 - dy / dist);
       sheetDrag.lastP = morphP;
-      applyMorph(morphP);
+      scheduleMorph(morphP);
       e.preventDefault();
     });
     const endSheetDrag = (e) => {
@@ -1362,9 +1422,9 @@
       const v = cancelled ? 0 : (e.clientY - g.y) / Math.max(1, performance.now() - g.t);
       const shouldClose = !cancelled && (p < 0.7 || v > 0.5);
       if (shouldClose) {
-        closePlayerOverlay();
+        closePlayerOverlay(v);
       } else {
-        tweenMorph(1, 260, easeOutCubic, () => {
+        tweenMorph(1, 320, easeOutQuart, () => {
           if (!overlayOpen) return;
           playerOverlay.classList.add("is-open");
           clearMorphInline();

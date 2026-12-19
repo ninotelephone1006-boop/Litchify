@@ -640,6 +640,7 @@ body.has-player .content { padding-bottom: 198px; }
   transform: translateY(18px);
   transition: opacity 0.25s ease, transform 0.32s var(--ease-out);
   touch-action: none;
+  will-change: transform, opacity;
 }
 .mini-player.show { opacity: 1; transform: none; }
 
@@ -725,7 +726,6 @@ body.has-player .content { padding-bottom: 198px; }
   background: var(--yellow);
   border-radius: 0 3px 3px 0;
   pointer-events: none;
-  transition: width 0.2s linear;
 }
 
 /* ===== Toast ===== */
@@ -1207,7 +1207,6 @@ html.player-open, body.player-open { overflow: hidden; }
   background: var(--pink);
   border-radius: 999px;
   pointer-events: none;
-  transition: width 0.1s linear;
 }
 .player-progress-fill::after {
   content: "";
@@ -1308,11 +1307,13 @@ html.player-open, body.player-open { overflow: hidden; }
 }
 
 /* ===== Lecteur agrandi : la barre se transforme en page (morphing) ===== */
+.player-overlay { contain: layout paint; }
 .player-overlay-backdrop {
   transition: none;
   background: rgba(8, 6, 10, 0.72);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  will-change: opacity;
 }
 .player-sheet {
   padding: calc(10px + env(safe-area-inset-top)) 20px calc(18px + env(safe-area-inset-bottom));
@@ -1326,13 +1327,26 @@ html.player-open, body.player-open { overflow: hidden; }
 }
 .player-sheet-bg {
   position: absolute;
-  inset: 0;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
   z-index: 0;
   pointer-events: none;
   border-radius: 0;
   background: linear-gradient(180deg, #3f2f2c 0%, #261c1c 42%, #0d0b0c 100%);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
-  will-change: left, top, width, height, border-radius;
+  transform-origin: top left;
+  will-change: transform;
+  --solid: 1;
+}
+.player-sheet-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: #1c171e;
+  opacity: var(--solid);
+  will-change: opacity;
 }
 .player-sheet > :not(.player-sheet-bg) { position: relative; z-index: 1; }
 .player-top, .player-times, .player-progress, .player-controls, .player-meta { will-change: opacity, transform; }
