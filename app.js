@@ -794,6 +794,7 @@
   /* ---------- Lecteur agrandi ---------- */
   const playerOverlay = $("#player-overlay");
   const playerOverlayBackdrop = $("#player-overlay-backdrop");
+  const playerSheet = $("#player-sheet");
   const playerCover = $("#player-cover");
   const playerTitle = $("#player-title");
   const playerArtist = $("#player-artist");
@@ -887,17 +888,188 @@
     }
   }
 
-  function openPlayerOverlay() {
-    if (!currentId || !playerOverlay) return;
-    playerOverlay.hidden = false;
-    document.body.classList.add("player-open");
+  /* ---------- La barre se transforme en page : morphing (p = 0 barre → p = 1 page) ---------- */
+  const playerSheetBg = $("#player-sheet-bg");
+  const playerTop = playerOverlay ? playerOverlay.querySelector(".player-top") : null;
+  const playerTimes = playerOverlay ? playerOverlay.querySelector(".player-times") : null;
+  const playerControls = playerOverlay ? playerOverlay.querySelector(".player-controls") : null;
+
+  let overlayOpen = false;
+  let morphP = 0;
+  let morphGeo = null;
+  let morphAnim = null;
+  let miniDrag = null;
+  let sheetDrag = null;
+  let suppressMiniClick = false;
+
+  function clamp01(v) { return Math.min(1, Math.max(0, v)); }
+  function lerp(a, b, p) { return a + (b - a) * p; }
+  function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+  function easeInCubic(t) { return t * t * t; }
+
+  function clearMorphInline() {
+    if (playerSheetBg) playerSheetBg.style.cssText = "";
+    if (playerCover) { playerCover.style.transform = ""; playerCover.style.borderRadius = ""; }
+    if (playerTitle) playerTitle.style.transform = "";
+    if (playerArtist) playerArtist.style.transform = "";
+    [playerTop, playerTimes, playerProgress, playerControls].forEach((el) => {
+      if (!el) return;
+      el.style.opacity = "";
+      el.style.transform = "";
+    });
+    if (playerOverlayBackdrop) playerOverlayBackdrop.style.opacity = "";
+  }
+
+  /* Mesure la position de la barre et la position finale de la page */
+  function captureMorphGeo() {
+    clearMorphInline();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const miniR = miniPlayer.getBoundingClientRect();
+    const thumbR = mpThumb.getBoundingClientRect();
+    const miniTitleR = mpTitle.getBoundingClientRect();
+    const miniArtistR = mpArtist.getBoundingClientRect();
+    const coverR = playerCover.getBoundingClientRect();
+    const titleR = playerTitle.getBoundingClientRect();
+    const artistR = playerArtist.getBoundingClientRect();
+    const fs = (el, fallback) => parseFloat(getComputedStyle(el).fontSize) || fallback;
+    return {
+      vw: vw,
+      vh: vh,
+      miniR: { left: miniR.left, top: miniR.top, width: miniR.width, height: miniR.height },
+      cover: {
+        dx: thumbR.left - coverR.left,
+        dy: thumbR.top - coverR.top,
+        scale: thumbR.width / (coverR.width || 1),
+      },
+      title: {
+        dx: miniTitleR.left - titleR.left,
+        dy: miniTitleR.top - titleR.top,
+        scale: fs(mpTitle, 13.5) / fs(playerTitle, 22),
+      },
+      artist: {
+        dx: miniArtistR.left - artistR.left,
+        dy: miniArtistR.top - artistR.top,
+        scale: fs(mpArtist, 11.5) / fs(playerArtist, 14),
+      },
+    };
+  }
+
+  /* Applique l'état intermédiaire entre la barre (0) et la page (1) */
+  function applyMorph(p) {
+    const g = morphGeo;
+    if (!g) return;
+    const e = clamp01(p);
+    if (playerSheetBg) {
+      const r = g.miniR;
+      playerSheetBg.style.left = lerp(r.left, 0, e) + "px";
+      playerSheetBg.style.top = lerp(r.top, 0, e) + "px";
+      playerSheetBg.style.width = lerp(r.width, g.vw, e) + "px";
+      playerSheetBg.style.height = lerp(r.height, g.vh, e) + "px";
+      playerSheetBg.style.borderRadius = lerp(16, 0, e) + "px";
+      const solid = Math.round((1 - e) * 1000) / 1000;
+      playerSheetBg.style.background =
+        "linear-gradient(rgba(28,23,30," + solid + "), rgba(28,23,30," + solid + ")), " +
+        "linear-gradient(180deg, #3f2f2c 0%, #261c1c 42%, #0d0b0c 100%)";
+    }
+    if (playerCover) {
+      const s = lerp(g.cover.scale, 1, e);
+      playerCover.style.transform =
+        "translate(" + lerp(g.cover.dx, 0, e) + "px," + lerp(g.cover.dy, 0, e) + "px) scale(" + s + ")";
+      playerCover.style.borderRadius = (lerp(10, 16, e) / s) + "px";
+    }
+    if (playerTitle) {
+      playerTitle.style.transform =
+        "translate(" + lerp(g.title.dx, 0, e) + "px," + lerp(g.title.dy, 0, e) + "px) scale(" + lerp(g.title.scale, 1, e) + ")";
+    }
+    if (playerArtist) {
+      playerArtist.style.transform =
+        "translate(" + lerp(g.artist.dx, 0, e) + "px," + lerp(g.artist.dy, 0, e) + "px) scale(" + lerp(g.artist.scale, 1, e) + ")";
+    }
+    const kTop = clamp01((e - 0.1) / 0.3);
+    const kLow = clamp01((e - 0.42) / 0.42);
+    if (playerTop) {
+      playerTop.style.opacity = String(kTop);
+      playerTop.style.transform = "translateY(" + ((1 - kTop) * 10) + "px)";
+    }
+    [playerTimes, playerProgress, playerControls].forEach((el) => {
+      if (!el) return;
+      el.style.opacity = String(kLow);
+      el.style.transform = "translateY(" + ((1 - kLow) * 14) + "px)";
+    });
+    if (playerOverlayBackdrop) playerOverlayBackdrop.style.opacity = String(e);
+  }
+
+  function stopMorphAnim() {
+    if (morphAnim) { cancelAnimationFrame(morphAnim); morphAnim = null; }
+  }
+
+  function tweenMorph(target, duration, ease, done) {
+    stopMorphAnim();
+    const start = morphP;
+    const t0 = performance.now();
+    function step(now) {
+      const t = Math.min(1, (now - t0) / duration);
+      morphP = start + (target - start) * ease(t);
+      applyMorph(morphP);
+      if (t < 1) {
+        morphAnim = requestAnimationFrame(step);
+      } else {
+        morphAnim = null;
+        morphP = target;
+        if (done) done();
+      }
+    }
+    morphAnim = requestAnimationFrame(step);
+  }
+
+  function openPlayerOverlay(startP) {
+    if (!currentId || !playerOverlay || !miniPlayer) return;
+    stopMorphAnim();
     updatePlayerOverlay();
+    if (!overlayOpen || playerOverlay.hidden) {
+      overlayOpen = true;
+      document.body.classList.add("player-open");
+      document.documentElement.classList.add("player-open");
+      playerOverlay.classList.remove("is-open");
+      playerOverlay.hidden = false;
+      morphGeo = captureMorphGeo();
+      morphP = typeof startP === "number" ? clamp01(startP) : 0;
+      applyMorph(morphP);
+    }
+    tweenMorph(1, 320, easeOutCubic, () => {
+      if (!overlayOpen) return;
+      playerOverlay.classList.add("is-open");
+      clearMorphInline();
+      morphGeo = null;
+      morphP = 1;
+    });
   }
 
   function closePlayerOverlay() {
     if (!playerOverlay) return;
-    playerOverlay.hidden = true;
+    stopMorphAnim();
+    overlayOpen = false;
     document.body.classList.remove("player-open");
+    document.documentElement.classList.remove("player-open");
+    if (playerOverlay.hidden || !morphGeo) {
+      playerOverlay.classList.remove("is-open");
+      playerOverlay.hidden = true;
+      clearMorphInline();
+      morphGeo = null;
+      morphP = 0;
+      return;
+    }
+    playerOverlay.classList.remove("is-open");
+    applyMorph(morphP);
+    tweenMorph(0, 280, easeInCubic, () => {
+      if (overlayOpen) return;
+      playerOverlay.classList.remove("is-open");
+      playerOverlay.hidden = true;
+      clearMorphInline();
+      morphGeo = null;
+      morphP = 0;
+    });
   }
 
   function updateMiniPlayer() {
@@ -1087,11 +1259,123 @@
 
   /* ---------- Lecteur agrandi ---------- */
   if (miniPlayer) miniPlayer.addEventListener("click", (e) => {
+    if (suppressMiniClick) { suppressMiniClick = false; return; }
     if (e.target.closest("button, .mp-progress")) return;
     openPlayerOverlay();
   });
   if (playerClose) playerClose.addEventListener("click", closePlayerOverlay);
   if (playerOverlayBackdrop) playerOverlayBackdrop.addEventListener("click", closePlayerOverlay);
+
+  /* ---------- Glisser vers le haut sur la barre : elle se transforme en page ---------- */
+  function isControl(el) {
+    return !!(el && el.closest("button, input, a"));
+  }
+  if (miniPlayer) {
+    miniPlayer.addEventListener("pointerdown", (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      if (overlayOpen || !currentId) return;
+      if (isControl(e.target)) return;
+      miniDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), active: false };
+    });
+    miniPlayer.addEventListener("pointermove", (e) => {
+      if (!miniDrag || e.pointerId !== miniDrag.id) return;
+      const dx = e.clientX - miniDrag.x;
+      const dy = miniDrag.y - e.clientY; // vers le haut = positif
+      if (!miniDrag.active) {
+        if (Math.abs(dx) > 10 || dy < -10) { miniDrag = null; return; }
+        if (dy < 8 || Math.abs(dy) < Math.abs(dx)) return;
+        miniDrag.active = true;
+        suppressMiniClick = true;
+        try { miniPlayer.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+        stopMorphAnim();
+        overlayOpen = true;
+        document.body.classList.add("player-open");
+        document.documentElement.classList.add("player-open");
+        playerOverlay.classList.remove("is-open");
+        updatePlayerOverlay();
+        clearMorphInline();
+        playerOverlay.hidden = false;
+        morphGeo = captureMorphGeo();
+        morphP = 0;
+        applyMorph(0);
+      }
+      if (!morphGeo) return;
+      const dist = Math.max(120, morphGeo.miniR.top * 0.6);
+      morphP = clamp01(dy / dist);
+      applyMorph(morphP);
+      e.preventDefault();
+    });
+    const endMiniDrag = (e) => {
+      if (!miniDrag || (e && e.pointerId !== miniDrag.id)) return;
+      const g = miniDrag;
+      miniDrag = null;
+      if (!g.active) return;
+      const dy = g.y - (e ? e.clientY : g.y);
+      const v = dy / Math.max(1, performance.now() - g.t);
+      const cancelled = e && e.type === "pointercancel";
+      const shouldOpen = !cancelled && (morphP > 0.25 || v > 0.4);
+      if (shouldOpen) openPlayerOverlay(morphP);
+      else closePlayerOverlay();
+      setTimeout(() => { suppressMiniClick = false; }, 150);
+    };
+    miniPlayer.addEventListener("pointerup", endMiniDrag);
+    miniPlayer.addEventListener("pointercancel", endMiniDrag);
+  }
+
+  /* ---------- Glisser vers le bas sur la page : elle redevient la barre ---------- */
+  if (playerSheet) {
+    playerSheet.addEventListener("pointerdown", (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      if (!overlayOpen || playerOverlay.hidden) return;
+      if (isControl(e.target)) return;
+      sheetDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), active: false, lastP: 1 };
+    });
+    playerSheet.addEventListener("pointermove", (e) => {
+      if (!sheetDrag || e.pointerId !== sheetDrag.id) return;
+      const dx = e.clientX - sheetDrag.x;
+      const dy = e.clientY - sheetDrag.y; // vers le bas = positif
+      if (!sheetDrag.active) {
+        if (Math.abs(dx) > 10 || dy < -10) { sheetDrag = null; return; }
+        if (dy < 8 || Math.abs(dy) < Math.abs(dx)) return;
+        sheetDrag.active = true;
+        try { playerSheet.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+        stopMorphAnim();
+        if (!morphGeo) morphGeo = captureMorphGeo();
+        playerOverlay.classList.remove("is-open");
+        morphP = 1;
+        applyMorph(1);
+      }
+      if (!morphGeo) return;
+      const dist = Math.max(160, morphGeo.miniR.top);
+      morphP = clamp01(1 - dy / dist);
+      sheetDrag.lastP = morphP;
+      applyMorph(morphP);
+      e.preventDefault();
+    });
+    const endSheetDrag = (e) => {
+      if (!sheetDrag || (e && e.pointerId !== sheetDrag.id)) return;
+      const g = sheetDrag;
+      sheetDrag = null;
+      if (!g.active) return;
+      const cancelled = e && e.type === "pointercancel";
+      const p = cancelled ? g.lastP : morphP;
+      const v = cancelled ? 0 : (e.clientY - g.y) / Math.max(1, performance.now() - g.t);
+      const shouldClose = !cancelled && (p < 0.7 || v > 0.5);
+      if (shouldClose) {
+        closePlayerOverlay();
+      } else {
+        tweenMorph(1, 260, easeOutCubic, () => {
+          if (!overlayOpen) return;
+          playerOverlay.classList.add("is-open");
+          clearMorphInline();
+          morphGeo = null;
+          morphP = 1;
+        });
+      }
+    };
+    playerSheet.addEventListener("pointerup", endSheetDrag);
+    playerSheet.addEventListener("pointercancel", endSheetDrag);
+  }
   if (playerToggle) playerToggle.addEventListener("click", togglePlay);
   if (playerPrev) playerPrev.addEventListener("click", () => playOffset(-1));
   if (playerNext) playerNext.addEventListener("click", () => playOffset(1));

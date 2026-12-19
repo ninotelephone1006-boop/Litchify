@@ -418,39 +418,47 @@
   <!-- ============ LECTEUR AGRANDI ============ -->
   <div class="player-overlay" id="player-overlay" hidden aria-modal="true" role="dialog" aria-label="Lecteur agrandi">
     <div class="player-overlay-backdrop" id="player-overlay-backdrop"></div>
-    <div class="player-overlay-card">
-      <button class="player-close btn-ripple" id="player-close" type="button" aria-label="Réduire le lecteur">
-        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
-      </button>
-      <div class="player-cover" id="player-cover"></div>
+    <div class="player-sheet" id="player-sheet">
+      <div class="player-sheet-bg" id="player-sheet-bg" aria-hidden="true"></div>
+      <header class="player-top">
+        <button class="player-chevron" id="player-close" type="button" aria-label="Réduire le lecteur">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 9 7 7 7-7"/></svg>
+        </button>
+        <div class="player-top-text">
+          <span class="player-top-sub">En cours de lecture</span>
+          <span class="player-top-source">Musique</span>
+        </div>
+        <span class="player-top-spacer" aria-hidden="true"></span>
+      </header>
+      <div class="player-cover-wrap">
+        <div class="player-cover" id="player-cover"></div>
+      </div>
       <div class="player-meta">
         <div class="player-title" id="player-title"></div>
         <div class="player-artist" id="player-artist"></div>
       </div>
-      <div class="player-progress-wrap">
-        <button class="player-progress" id="player-progress" type="button" aria-label="Position dans le titre">
-          <span class="player-progress-fill" id="player-progress-fill"></span>
-        </button>
-        <div class="player-times">
-          <span id="player-cur">0:00</span>
-          <span id="player-dur">0:00</span>
-        </div>
+      <div class="player-times">
+        <span id="player-cur">0:00</span>
+        <span id="player-dur">0:00</span>
       </div>
+      <button class="player-progress" id="player-progress" type="button" aria-label="Position dans le titre">
+        <span class="player-progress-fill" id="player-progress-fill"></span>
+      </button>
       <div class="player-controls">
-        <button class="p-btn" id="player-shuffle" type="button" aria-label="Lecture aléatoire" aria-pressed="false">
+        <button class="p-btn p-side player-shuffle" id="player-shuffle" type="button" aria-label="Lecture aléatoire" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
         </button>
-        <button class="p-btn" id="player-prev" type="button" aria-label="Titre précédent">
+        <button class="p-btn p-skip" id="player-prev" type="button" aria-label="Titre précédent">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="2.4" height="14" rx="1" fill="currentColor"/><path d="M19 5v14l-9.5-7z" fill="currentColor"/></svg>
         </button>
         <button class="p-btn p-toggle" id="player-toggle" type="button" aria-label="Lecture">
           <svg class="ic-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
-          <svg class="ic-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1.2" fill="currentColor"/><rect x="14" y="4" width="4" height="16" rx="1.2" fill="currentColor"/></svg>
+          <svg class="ic-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1.4" fill="currentColor"/><rect x="14" y="4" width="4" height="16" rx="1.4" fill="currentColor"/></svg>
         </button>
-        <button class="p-btn" id="player-next" type="button" aria-label="Titre suivant">
+        <button class="p-btn p-skip" id="player-next" type="button" aria-label="Titre suivant">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16.6" y="5" width="2.4" height="14" rx="1" fill="currentColor"/><path d="M5 5v14l9.5-7z" fill="currentColor"/></svg>
         </button>
-        <button class="p-btn" id="player-repeat" type="button" aria-label="Répétition" aria-pressed="false" data-mode="0">
+        <button class="p-btn p-side player-repeat" id="player-repeat" type="button" aria-label="Répétition" aria-pressed="false" data-mode="0">
           <svg class="ic-repeat" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4M7 23l-4-4 4-4M21 5H7a4 4 0 0 0-4 4v8M3 19h14a4 4 0 0 0 4-4v-8"/></svg>
           <span class="repeat-one" aria-hidden="true">1</span>
         </button>
