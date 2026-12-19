@@ -791,6 +791,30 @@
   const mpProgress = $("#mp-progress");
   const mpFill = $("#mp-progress-fill");
 
+  /* ---------- Lecteur agrandi ---------- */
+  const playerOverlay = $("#player-overlay");
+  const playerOverlayBackdrop = $("#player-overlay-backdrop");
+  const playerCover = $("#player-cover");
+  const playerTitle = $("#player-title");
+  const playerArtist = $("#player-artist");
+  const playerToggle = $("#player-toggle");
+  const playerPrev = $("#player-prev");
+  const playerNext = $("#player-next");
+  const playerShuffle = $("#player-shuffle");
+  const playerRepeat = $("#player-repeat");
+  const playerProgress = $("#player-progress");
+  const playerFill = $("#player-progress-fill");
+  const playerCur = $("#player-cur");
+  const playerDur = $("#player-dur");
+  const playerClose = $("#player-close");
+
+  let shuffleOn = false;
+  let repeatMode = 0; // 0 = aucun, 1 = tout, 2 = un titre
+  let playHistory = [];
+  try { shuffleOn = localStorage.getItem("litchy:shuffle") === "1"; } catch (e) { shuffleOn = false; }
+  try { repeatMode = parseInt(localStorage.getItem("litchy:repeat") || "0", 10) || 0; } catch (e) { repeatMode = 0; }
+  if (repeatMode < 0 || repeatMode > 2) repeatMode = 0;
+
   /* ---------- Écoutes récentes (local) ---------- */
   let recents = [];
   try {
@@ -825,6 +849,7 @@
       row.classList.toggle("is-current", id === currentId);
       row.classList.toggle("is-playing", id === currentId && playing);
     });
+    updatePlayerOverlay();
   }
 
   function updateProgress() {
@@ -834,6 +859,45 @@
     if (mpProgress && currentId) {
       mpProgress.setAttribute("aria-valuetext", fmtTime(audio.currentTime) + " sur " + fmtTime(isFinite(d) ? d : 0));
     }
+    if (playerFill) playerFill.style.width = pct + "%";
+    if (playerCur) playerCur.textContent = fmtTime(audio.currentTime);
+    if (playerDur) playerDur.textContent = fmtTime(isFinite(d) ? d : 0);
+  }
+
+  function updatePlayerOverlay() {
+    const t = currentTrack();
+    if (!playerOverlay) return;
+    if (!t) return;
+    if (playerCover) playerCover.innerHTML = coverInner(t);
+    if (playerTitle) playerTitle.textContent = t.title;
+    if (playerArtist) playerArtist.textContent = t.artist;
+    if (playerToggle) {
+      const playing = !audio.paused;
+      playerToggle.classList.toggle("is-paused", !playing);
+      playerToggle.setAttribute("aria-label", playing ? "Mettre en pause" : "Lire");
+    }
+    if (playerShuffle) {
+      playerShuffle.classList.toggle("is-active", shuffleOn);
+      playerShuffle.setAttribute("aria-pressed", shuffleOn ? "true" : "false");
+    }
+    if (playerRepeat) {
+      playerRepeat.dataset.mode = String(repeatMode);
+      playerRepeat.setAttribute("aria-pressed", repeatMode > 0 ? "true" : "false");
+      playerRepeat.setAttribute("aria-label", repeatMode === 0 ? "Répétition désactivée" : repeatMode === 1 ? "Répéter tout" : "Répéter le titre");
+    }
+  }
+
+  function openPlayerOverlay() {
+    if (!currentId || !playerOverlay) return;
+    playerOverlay.hidden = false;
+    document.body.classList.add("player-open");
+    updatePlayerOverlay();
+  }
+
+  function closePlayerOverlay() {
+    if (!playerOverlay) return;
+    playerOverlay.hidden = true;
+    document.body.classList.remove("player-open");
   }
 
   function updateMiniPlayer() {
@@ -870,6 +934,7 @@
       document.body.classList.add("has-player");
     }
     updateProgress();
+    updatePlayerOverlay();
     if ("mediaSession" in navigator) {
       try {
         const cover = coverUrl(t);
@@ -886,7 +951,13 @@
   function playTrack(id) {
     const track = tracks.find((t) => t.id === id);
     if (!track) return;
-    if (id !== currentId) {
+    if (id === currentId) {
+      try { audio.currentTime = 0; } catch (e) {}
+    } else {
+      if (currentId) {
+        playHistory.push(currentId);
+        if (playHistory.length > 50) playHistory.shift();
+      }
       currentId = id;
       try {
         audio.src = audioUrl(track);
@@ -937,13 +1008,29 @@
 
   function playOffset(delta) {
     if (!tracks.length) return;
-    if (!queue.length || !queue.includes(currentId)) {
-      queue = tracks.map((t) => t.id);
-      queueIndex = currentId ? queue.indexOf(currentId) : -1;
+    if (!currentId) { playTrack(tracks[0].id); return; }
+    if (shuffleOn) {
+      if (delta > 0) {
+        const candidates = tracks.map((t) => t.id).filter((id) => id !== currentId);
+        if (!candidates.length) { if (repeatMode === 2) playTrack(currentId); return; }
+        playTrack(candidates[Math.floor(Math.random() * candidates.length)]);
+        return;
+      }
+      const prev = playHistory.pop();
+      if (prev && tracks.some((t) => t.id === prev)) { playTrack(prev); return; }
+      const c = tracks.map((t) => t.id).filter((id) => id !== currentId);
+      if (c.length) playTrack(c[Math.floor(Math.random() * c.length)]);
+      return;
     }
-    if (queueIndex < 0) queueIndex = 0;
-    queueIndex = (queueIndex + delta + queue.length) % queue.length;
-    playTrack(queue[queueIndex]);
+    const idx = tracks.findIndex((t) => t.id === currentId);
+    let nextIdx = idx + delta;
+    if (nextIdx < 0) {
+      if (repeatMode === 1) nextIdx = tracks.length - 1; else return;
+    }
+    if (nextIdx >= tracks.length) {
+      if (repeatMode === 1) nextIdx = 0; else return;
+    }
+    playTrack(tracks[nextIdx].id);
   }
 
   function stopPlayback() {
@@ -952,7 +1039,10 @@
     currentId = null;
     queue = [];
     queueIndex = -1;
+    playHistory = [];
     if (mpFill) mpFill.style.width = "0%";
+    if (playerFill) playerFill.style.width = "0%";
+    closePlayerOverlay();
     updateMiniPlayer();
     updatePlayButtons();
   }
@@ -967,7 +1057,22 @@
   });
   audio.addEventListener("timeupdate", updateProgress);
   audio.addEventListener("loadedmetadata", updateProgress);
-  audio.addEventListener("ended", () => playOffset(1));
+  audio.addEventListener("ended", () => {
+    if (!currentId) return;
+    if (repeatMode === 2) { playTrack(currentId); return; }
+    if (shuffleOn) {
+      const c = tracks.map((t) => t.id).filter((id) => id !== currentId);
+      if (c.length) { playTrack(c[Math.floor(Math.random() * c.length)]); return; }
+      if (repeatMode === 1) playTrack(currentId);
+      else stopPlayback();
+      return;
+    }
+    const idx = tracks.findIndex((t) => t.id === currentId);
+    const nextIdx = idx + 1;
+    if (nextIdx < tracks.length) playTrack(tracks[nextIdx].id);
+    else if (repeatMode === 1 && tracks.length) playTrack(tracks[0].id);
+    else stopPlayback();
+  });
   audio.addEventListener("error", () => {
     if (currentId) {
       toast("Impossible de lire ce fichier", true);
@@ -980,24 +1085,53 @@
   if (mpNext) mpNext.addEventListener("click", () => playOffset(1));
   if (mpClose) mpClose.addEventListener("click", stopPlayback);
 
+  /* ---------- Lecteur agrandi ---------- */
+  if (miniPlayer) miniPlayer.addEventListener("click", (e) => {
+    if (e.target.closest("button, .mp-progress")) return;
+    openPlayerOverlay();
+  });
+  if (playerClose) playerClose.addEventListener("click", closePlayerOverlay);
+  if (playerOverlayBackdrop) playerOverlayBackdrop.addEventListener("click", closePlayerOverlay);
+  if (playerToggle) playerToggle.addEventListener("click", togglePlay);
+  if (playerPrev) playerPrev.addEventListener("click", () => playOffset(-1));
+  if (playerNext) playerNext.addEventListener("click", () => playOffset(1));
+  if (playerShuffle) playerShuffle.addEventListener("click", () => {
+    shuffleOn = !shuffleOn;
+    try { localStorage.setItem("litchy:shuffle", shuffleOn ? "1" : "0"); } catch (e) { /* ignore */ }
+    playHistory = [];
+    updatePlayerOverlay();
+    updatePlayButtons();
+  });
+  if (playerRepeat) playerRepeat.addEventListener("click", () => {
+    repeatMode = (repeatMode + 1) % 3;
+    try { localStorage.setItem("litchy:repeat", String(repeatMode)); } catch (e) { /* ignore */ }
+    updatePlayerOverlay();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && playerOverlay && !playerOverlay.hidden) closePlayerOverlay();
+  });
+
   /* ---------- Barre de progression : clic, glisser, clavier ---------- */
-  function seekFromPointer(e) {
+  function seekFromPointer(e, el) {
+    const target = el || mpProgress;
+    const fill = target === playerProgress ? playerFill : mpFill;
     const d = audio.duration;
-    if (!currentId || !isFinite(d) || d <= 0 || !mpProgress) return;
-    const rect = mpProgress.getBoundingClientRect();
+    if (!currentId || !isFinite(d) || d <= 0 || !target) return;
+    const rect = target.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
     audio.currentTime = ratio * d;
-    if (mpFill) mpFill.style.width = ratio * 100 + "%";
+    if (fill) fill.style.width = ratio * 100 + "%";
   }
+  function seekFromPointerMp(e) { seekFromPointer(e, mpProgress); }
   if (mpProgress) {
     mpProgress.addEventListener("pointerdown", (e) => {
       if (!currentId) return;
       seeking = true;
       try { mpProgress.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-      seekFromPointer(e);
+      seekFromPointerMp(e);
       e.preventDefault();
     });
-    mpProgress.addEventListener("pointermove", (e) => { if (seeking) seekFromPointer(e); });
+    mpProgress.addEventListener("pointermove", (e) => { if (seeking) seekFromPointerMp(e); });
     const endSeek = () => { seeking = false; };
     mpProgress.addEventListener("pointerup", endSeek);
     mpProgress.addEventListener("pointercancel", endSeek);
@@ -1006,6 +1140,20 @@
       if (e.key === "ArrowRight") { audio.currentTime = Math.min(audio.duration, audio.currentTime + 5); e.preventDefault(); }
       else if (e.key === "ArrowLeft") { audio.currentTime = Math.max(0, audio.currentTime - 5); e.preventDefault(); }
     });
+  }
+
+  if (playerProgress) {
+    playerProgress.addEventListener("pointerdown", (e) => {
+      if (!currentId) return;
+      seeking = true;
+      try { playerProgress.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      seekFromPointer(e, playerProgress);
+      e.preventDefault();
+    });
+    playerProgress.addEventListener("pointermove", (e) => { if (seeking) seekFromPointer(e, playerProgress); });
+    const endSeekP = () => { seeking = false; };
+    playerProgress.addEventListener("pointerup", endSeekP);
+    playerProgress.addEventListener("pointercancel", endSeekP);
   }
 
   if ("mediaSession" in navigator) {
