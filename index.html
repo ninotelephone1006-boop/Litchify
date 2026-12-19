@@ -1,104 +1,446 @@
 <!doctype html>
 <html lang="fr">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="referrer" content="strict-origin-when-cross-origin">
-<meta name="theme-color" content="#0a0a0c">
-<title>LITCHIFY</title>
-<link rel="stylesheet" href="style.css">
-<!-- Réseaux pré-établis : le lecteur YouTube et l'API démarrent plus vite au premier clic -->
-<link rel="preconnect" href="https://www.youtube.com">
-<link rel="preconnect" href="https://www.youtube-nocookie.com">
-<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
-<!-- API IFrame chargée en parallèle du module app.js (le module la prend en
-     charge à son tour, voir injectYTApi) -->
-<script>window.__ytTag=1;window.onYouTubeIframeAPIReady=function(){};</script>
-<script src="https://www.youtube.com/iframe_api" async onerror="window.__ytApiFailed=1;window.__ytFailed&&window.__ytFailed()"></script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b090c" />
+  <title>Litchy</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></symbol>
-<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="M15 15l6 6"/></symbol>
-<symbol id="i-lib" viewBox="0 0 24 24"><path d="M4 4v16M9 4v16M14 6l5 14"/></symbol>
-<symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M7 4l13 8-13 8z"/></symbol>
-<symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4h4v16H6zM14 4h4v16h-4z"/></symbol>
-<symbol id="i-prev" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 5h2v14H6zM20 5v14L9 12z"/></symbol>
-<symbol id="i-next" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M16 5h2v14h-2zM4 5v14l11-7z"/></symbol>
-<symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></symbol>
-<symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 01-3 3H3"/></symbol>
-<symbol id="i-repeat1" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 01-3 3H3M11 10l1.5-1v6"/></symbol>
-<symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 21s-8-5-8-11a5 5 0 018-4 5 5 0 018 4c0 6-8 11-8 11z"/></symbol>
-<symbol id="i-hearton" viewBox="0 0 24 24"><path fill="currentColor" d="M12 21s-8-5-8-11a5 5 0 018-4 5 5 0 018 4c0 6-8 11-8 11z"/></symbol>
-<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-<symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
-<symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></symbol>
-<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></symbol>
-<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
-<symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 010 6"/></symbol>
-<symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></symbol>
-<symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
-</defs></svg>
-<aside id="side">
-  <div class="logo">LITCHIFY</div>
-  <nav>
-    <a href="#/" data-r="home"><svg class="ic"><use href="#i-home"/></svg> Accueil</a>
-    <a href="#/search" data-r="search"><svg class="ic"><use href="#i-search"/></svg> Recherche</a>
-    <a href="#/library" data-r="library"><svg class="ic"><use href="#i-lib"/></svg> Bibliothèque</a>
-  </nav>
-  <div class="sub">Playlists <button data-act="pnew" title="Créer une playlist" aria-label="Créer une playlist"><svg class="ic"><use href="#i-plus"/></svg></button></div>
-  <div id="sidepl"></div>
-  <button id="auth" class="ghost">Connexion…</button>
-</aside>
+  <div class="app">
+    <!-- Barre latérale (PC uniquement) -->
+    <aside class="sidebar">
+      <a class="brand" href="#accueil" data-view="accueil" aria-label="Litchy, retour à l'accueil">
+        <span class="brand-logo">
+          <svg viewBox="0 0 40 40" aria-hidden="true">
+            <path d="M20 11C11.5 11 5.5 17 5.5 24.5a14.5 14.5 0 0 0 29 0C34.5 17 28.5 11 20 11z" fill="#ff4d94"/>
+            <path d="M20 12c-1 4-4 6-7 7M20 12c1 4 4 6 7 7M16 26c2 2 6 2 8 0" stroke="#b0185c" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+            <path d="M20 11c1-5 7-7 12-5-1 5-6 7-12 5z" fill="#ffd84d"/>
+            <path d="M20 11V7" stroke="#ffd84d" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-name">Litchy</span>
+      </a>
 
-<main id="main">
-  <header class="top">
-    <form id="sf"><input id="q" type="search" placeholder="Titres, artistes, albums…" autocomplete="off" enterkeyhint="search"><button class="pill">Rechercher</button></form>
-  </header>
-  <div id="view"></div>
-</main>
+      <nav class="side-nav" aria-label="Navigation principale">
+        <span class="side-indicator" aria-hidden="true"></span>
+        <button class="side-link btn-ripple active" type="button" data-view="accueil" aria-current="page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z" fill="currentColor"/></svg>
+          Accueil
+        </button>
+        <button class="side-link btn-ripple" type="button" data-view="recherche">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          Recherche
+        </button>
+        <button class="side-link btn-ripple" type="button" data-view="bibliotheque">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 4v16M10 4v16M15 4l4 16"/></svg>
+          Bibliothèque
+        </button>
+        <button class="side-link btn-ripple" type="button" data-view="premium">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="m3 8 4.5 5L12 5l4.5 8L21 8l-2 11H5z"/></svg>
+          Premium
+        </button>
+      </nav>
+    </aside>
 
-<nav id="tabs">
-  <a href="#/" data-r="home"><svg class="ic"><use href="#i-home"/></svg><span>Accueil</span></a>
-  <a href="#/search" data-r="search"><svg class="ic"><use href="#i-search"/></svg><span>Recherche</span></a>
-  <a href="#/library" data-r="library"><svg class="ic"><use href="#i-lib"/></svg><span>Biblio</span></a>
-</nav>
+    <main class="content">
+      <header class="topbar">
+        <a class="brand" href="#accueil" data-view="accueil" aria-label="Litchy, retour à l'accueil">
+          <span class="brand-logo">
+            <svg viewBox="0 0 40 40" aria-hidden="true">
+              <path d="M20 11C11.5 11 5.5 17 5.5 24.5a14.5 14.5 0 0 0 29 0C34.5 17 28.5 11 20 11z" fill="#ff4d94"/>
+              <path d="M20 12c-1 4-4 6-7 7M20 12c1 4 4 6 7 7M16 26c2 2 6 2 8 0" stroke="#b0185c" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+              <path d="M20 11c1-5 7-7 12-5-1 5-6 7-12 5z" fill="#ffd84d"/>
+              <path d="M20 11V7" stroke="#ffd84d" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="brand-name">Litchy</span>
+        </a>
+        <div class="top-actions">
+          <button class="icon-btn btn-ripple" id="btn-notifications" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="panel-notifications">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/>
+              <path d="M13.7 21a2 2 0 0 1-3.4 0"/>
+            </svg>
+          </button>
+          <button class="avatar btn-ripple" id="btn-account" type="button" aria-label="Compte" aria-expanded="false" aria-controls="panel-account">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="12" cy="8" r="4"/>
+              <path d="M4.5 20c1.5-3.5 4.5-5 7.5-5s6 1.5 7.5 5"/>
+            </svg>
+          </button>
+        </div>
+      </header>
 
-<footer id="bar">
-  <div class="now"><img id="cov" alt="" hidden title="Ouvrir la lecture en cours"><div class="txt" title="Ouvrir la lecture en cours"><b id="tt">LITCHIFY</b><span id="ar">Choisis un titre</span></div><button id="favnow" data-act="fav-now" aria-label="Favori"><svg class="ic"><use href="#i-heart"/></svg></button><button id="expand" aria-label="Ouvrir la lecture en cours" title="Lecture en cours"><svg class="ic"><use href="#i-expand"/></svg></button></div>
-  <div class="ctl">
-    <div class="btns">
-      <button id="shuf" aria-label="Aléatoire"><svg class="ic"><use href="#i-shuffle"/></svg></button>
-      <button id="prev" aria-label="Précédent"><svg class="ic"><use href="#i-prev"/></svg></button>
-      <button id="play" class="big" aria-label="Lecture / pause"><svg class="ic"><use href="#i-play"/></svg></button>
-      <button id="next" aria-label="Suivant"><svg class="ic"><use href="#i-next"/></svg></button>
-      <button id="rep" aria-label="Répéter"><svg class="ic"><use href="#i-repeat"/></svg></button>
+      <!-- ============ ACCUEIL ============ -->
+      <section class="view" data-view-panel="accueil">
+        <section class="hero">
+          <div class="hero-bg" aria-hidden="true"></div>
+          <h1 id="greeting">Bonjour !</h1>
+          <p class="hero-sub">Prêt·e à écouter quelque chose ?</p>
+
+          <form class="search" id="home-search-form" role="search">
+            <button class="search-btn btn-ripple" type="submit" aria-label="Lancer la recherche">
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+              </svg>
+            </button>
+            <input id="home-search-input" type="search" placeholder="Rechercher un titre, un artiste..." autocomplete="off" aria-label="Rechercher un titre, un artiste" />
+          </form>
+
+          <nav class="chips" data-target="home-panels" aria-label="Catégories">
+            <button class="chip btn-ripple active" type="button" data-tab="accueil">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z" fill="currentColor"/></svg>
+              Accueil
+            </button>
+            <button class="chip btn-ripple" type="button" data-tab="podcasts">Podcasts</button>
+            <button class="chip btn-ripple" type="button" data-tab="playlists">Playlists</button>
+            <button class="chip btn-ripple" type="button" data-tab="genres">Genres</button>
+          </nav>
+        </section>
+
+        <div class="tab-panels" id="home-panels">
+          <div class="tab-panel" data-tab-panel="accueil">
+            <div class="home-sections" id="home-sections">
+              <section class="section">
+                <div class="section-head">
+                  <h2 id="home-for-title">Pour toi</h2>
+                  <button class="link-btn btn-ripple" id="home-see-all" type="button" data-view="bibliotheque" hidden>Tout voir</button>
+                </div>
+                <div class="empty-state" id="home-empty">
+                  <span class="empty-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/>
+                      <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>
+                    </svg>
+                  </span>
+                  <h3>Rien pour l'instant</h3>
+                  <p>Ajoutez vos fichiers audio pour remplir votre bibliothèque et commencer à écouter.</p>
+                  <button class="cta cta--small btn-ripple" type="button" data-add-music>Ajouter des fichiers</button>
+                </div>
+                <div class="cards" id="home-cards" hidden></div>
+              </section>
+
+              <section class="section">
+                <div class="section-head"><h2>Écouté récemment</h2></div>
+                <div class="empty-state" id="home-recents-empty">
+                  <span class="empty-icon empty-icon--yellow" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="8.5"/>
+                      <path d="M12 7.5V12l3 2"/>
+                    </svg>
+                  </span>
+                  <h3>Aucune écoute récente</h3>
+                  <p>Les titres que vous écouterez apparaîtront ici.</p>
+                </div>
+                <ul class="track-list" id="home-recents" hidden></ul>
+              </section>
+            </div>
+          </div>
+
+          <div class="tab-panel" data-tab-panel="podcasts" hidden>
+            <section class="section">
+              <div class="section-head"><h2>Podcasts</h2></div>
+              <div class="empty-state">
+                <span class="empty-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 13a8 8 0 0 1 16 0"/>
+                    <rect x="3" y="13" width="4" height="7" rx="2"/>
+                    <rect x="17" y="13" width="4" height="7" rx="2"/>
+                  </svg>
+                </span>
+                <h3>Aucun podcast</h3>
+                <p>Litchy lit seulement vos fichiers audio. Les podcasts ne sont pas disponibles.</p>
+              </div>
+            </section>
+          </div>
+
+          <div class="tab-panel" data-tab-panel="playlists" hidden>
+            <section class="section">
+              <div class="section-head"><h2>Playlists</h2></div>
+              <div class="empty-state">
+                <span class="empty-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 6h11M4 12h11M4 18h7"/>
+                    <path d="M17 17.5V9l4-1.2v8.2"/>
+                    <circle cx="15.5" cy="17.5" r="1.7"/>
+                    <circle cx="19.5" cy="16" r="1.7"/>
+                  </svg>
+                </span>
+                <h3>Aucune playlist</h3>
+                <p>Les playlists ne sont pas encore disponibles. Vos titres restent dans la Bibliothèque.</p>
+              </div>
+            </section>
+          </div>
+
+          <div class="tab-panel" data-tab-panel="genres" hidden>
+            <section class="section">
+              <div class="section-head"><h2>Genres</h2></div>
+              <div class="empty-state" id="genres-empty">
+                <span class="empty-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>
+                  </svg>
+                </span>
+                <h3>Aucun genre pour l'instant</h3>
+                <p>Les genres enregistrés dans vos fichiers audio s'afficheront ici.</p>
+                <button class="cta cta--small btn-ripple" type="button" data-add-music>Ajouter des fichiers</button>
+              </div>
+              <div class="pill-grid" id="genres-list" hidden></div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ RECHERCHE ============ -->
+      <section class="view" data-view-panel="recherche" hidden>
+        <header class="view-head">
+          <h1>Recherche</h1>
+          <p class="view-sub">Trouvez un titre ou un artiste dans votre bibliothèque.</p>
+        </header>
+
+        <form class="search search--page" id="search-form" role="search">
+          <button class="search-btn btn-ripple" type="submit" aria-label="Lancer la recherche">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+            </svg>
+          </button>
+          <input id="search-input" type="search" placeholder="Rechercher un titre, un artiste..." autocomplete="off" aria-label="Rechercher un titre, un artiste" />
+        </form>
+
+        <section class="section" aria-live="polite">
+          <div class="empty-state" id="search-idle">
+            <span class="empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+                <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+              </svg>
+            </span>
+            <h3>Lancez une recherche</h3>
+            <p>Tapez un titre ou un artiste dans la barre ci-dessus.</p>
+          </div>
+
+          <ul class="track-list" id="search-results" hidden></ul>
+
+          <div class="empty-state" id="search-empty" hidden>
+            <span class="empty-icon empty-icon--yellow" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8.5 11h5"/>
+              </svg>
+            </span>
+            <h3 id="search-empty-title">Aucun résultat</h3>
+            <p id="search-empty-desc">Votre bibliothèque est vide pour l'instant.</p>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="section-head">
+            <h2>Recherches récentes</h2>
+            <button class="link-btn btn-ripple" id="clear-history" type="button" hidden>Effacer</button>
+          </div>
+          <div class="search-tags" id="search-history"></div>
+          <p class="empty-line" id="search-history-empty">Aucune recherche récente.</p>
+        </section>
+      </section>
+
+      <!-- ============ BIBLIOTHÈQUE ============ -->
+      <section class="view" data-view-panel="bibliotheque" hidden>
+        <header class="view-head view-head--row">
+          <div>
+            <h1>Bibliothèque</h1>
+            <p class="view-sub">Vos titres, playlists et artistes.</p>
+          </div>
+          <div class="head-actions">
+            <button class="cta cta--small cta--ghost btn-ripple" type="button" data-add-folder>
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              Dossier
+            </button>
+            <button class="cta cta--small btn-ripple add-btn" type="button" data-add-music>
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              Ajouter
+            </button>
+          </div>
+        </header>
+
+        <nav class="chips" data-target="library-panels" aria-label="Filtres de la bibliothèque">
+          <button class="chip btn-ripple active" type="button" data-tab="titres">Titres</button>
+          <button class="chip btn-ripple" type="button" data-tab="playlists">Playlists</button>
+          <button class="chip btn-ripple" type="button" data-tab="artistes">Artistes</button>
+        </nav>
+
+        <div class="tab-panels" id="library-panels">
+          <div class="tab-panel" data-tab-panel="titres">
+            <div class="filter-bar" id="library-filter" hidden>
+              <span id="library-filter-label"></span>
+              <button class="link-btn btn-ripple" id="library-filter-clear" type="button">Tout afficher</button>
+            </div>
+            <div class="empty-state" id="library-empty">
+              <span class="empty-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 18V6l10-2v12"/>
+                  <circle cx="6.5" cy="18" r="2.5"/>
+                  <circle cx="16.5" cy="16" r="2.5"/>
+                </svg>
+              </span>
+              <h3>Aucun titre enregistré</h3>
+              <p>Ajoutez vos fichiers audio (MP3, WAV, OGG, FLAC...) pour les écouter ici. Ils restent sur cet appareil.</p>
+              <button class="cta cta--small btn-ripple" type="button" data-add-music>Ajouter des fichiers</button>
+            </div>
+            <ul class="track-list" id="library-list" hidden></ul>
+          </div>
+          <div class="tab-panel" data-tab-panel="playlists" hidden>
+            <div class="empty-state">
+              <span class="empty-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 6h11M4 12h11M4 18h7"/>
+                  <path d="M17 17.5V9l4-1.2v8.2"/>
+                  <circle cx="15.5" cy="17.5" r="1.7"/>
+                  <circle cx="19.5" cy="16" r="1.7"/>
+                </svg>
+              </span>
+              <h3>Aucune playlist</h3>
+              <p>Les playlists ne sont pas encore disponibles. Vos titres restent dans l'onglet Titres.</p>
+            </div>
+          </div>
+          <div class="tab-panel" data-tab-panel="artistes" hidden>
+            <div class="empty-state" id="artists-empty">
+              <span class="empty-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="8" r="3.5"/>
+                  <path d="M5 20c1.3-3.3 4-4.8 7-4.8s5.7 1.5 7 4.8"/>
+                </svg>
+              </span>
+              <h3>Aucun artiste</h3>
+              <p>Les artistes de vos fichiers audio s'afficheront ici.</p>
+            </div>
+            <div class="pill-grid" id="artists-list" hidden></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ PREMIUM ============ -->
+      <section class="view" data-view-panel="premium" hidden>
+        <header class="view-head">
+          <h1>Premium</h1>
+          <p class="view-sub">L'offre Litchy, quand elle sera prête.</p>
+        </header>
+
+        <div class="info-card">
+          <span class="empty-icon empty-icon--yellow" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round">
+              <path d="m3 8 4.5 5L12 5l4.5 8L21 8l-2 11H5z"/>
+            </svg>
+          </span>
+          <h2>Premium arrive bientôt</h2>
+          <p>Aucune offre n'est disponible pour le moment. Rien ne vous sera facturé.</p>
+          <button class="cta btn-ripple" type="button" data-view="accueil">Retour à l'accueil</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ============ PANNEAUX (notifications, compte) ============ -->
+  <div class="panel-backdrop" id="panel-backdrop" hidden></div>
+
+  <div class="panel" id="panel-notifications" role="dialog" aria-modal="true" aria-labelledby="panel-notifications-title" hidden>
+    <div class="panel-head">
+      <h2 id="panel-notifications-title">Notifications</h2>
+      <button class="panel-close btn-ripple" type="button" aria-label="Fermer les notifications">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
     </div>
-    <div class="prog"><span id="cur">0:00</span><input id="seek" type="range" min="0" max="100" step="0.1" value="0"><span id="dur">0:00</span></div>
+    <div class="panel-empty">
+      <span class="empty-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/>
+          <path d="M13.7 21a2 2 0 0 1-3.4 0"/>
+        </svg>
+      </span>
+      <div>
+        <h3>Aucune notification</h3>
+        <p>Vous verrez ici les nouveautés de Litchy.</p>
+      </div>
+    </div>
   </div>
-  <div class="vol"><svg class="ic"><use href="#i-volume"/></svg><input id="volr" type="range" min="0" max="100" value="80"></div>
-</footer>
 
-<!-- Moteur YouTube invisible derrière l'interface Litchify (200×200 dans le viewport pour éviter la mise en veille navigateur) -->
-<div id="vid" aria-hidden="true"><div id="yt"></div></div>
-
-<div id="np" role="dialog" aria-modal="true" aria-label="Lecture en cours" hidden>
-  <div class="npbg"><img id="npbgimg" alt=""></div>
-  <button id="npclose" class="npicon" aria-label="Fermer la lecture en cours"><svg class="ic"><use href="#i-chev"/></svg></button>
-  <img id="npcov" alt="">
-  <div class="nptxt"><b id="nptt"></b><span id="npar"></span></div>
-  <div class="npprog"><span id="npcur">0:00</span><input id="npseek" type="range" min="0" max="100" step="0.1" value="0" aria-label="Progression"><span id="npdur">0:00</span></div>
-  <div class="npbtns">
-    <button id="npshuf" aria-label="Aléatoire"><svg class="ic"><use href="#i-shuffle"/></svg></button>
-    <button id="npprev" aria-label="Précédent"><svg class="ic"><use href="#i-prev"/></svg></button>
-    <button id="npplay" class="big" aria-label="Lecture / pause"><svg class="ic"><use href="#i-play"/></svg></button>
-    <button id="npnext" aria-label="Suivant"><svg class="ic"><use href="#i-next"/></svg></button>
-    <button id="nprep" aria-label="Répéter"><svg class="ic"><use href="#i-repeat"/></svg></button>
+  <div class="panel" id="panel-account" role="dialog" aria-modal="true" aria-labelledby="panel-account-title" hidden>
+    <div class="panel-head">
+      <h2 id="panel-account-title">Compte</h2>
+      <button class="panel-close btn-ripple" type="button" aria-label="Fermer le compte">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div class="profile">
+      <span class="profile-avatar" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="12" cy="8" r="4"/>
+          <path d="M4.5 20c1.5-3.5 4.5-5 7.5-5s6 1.5 7.5 5"/>
+        </svg>
+      </span>
+      <div>
+        <div class="profile-name">Invité</div>
+        <div class="profile-sub">Aucun compte connecté sur cet appareil.</div>
+      </div>
+    </div>
+    <p class="panel-note">Vos titres et vos recherches restent sur cet appareil.</p>
   </div>
-  <div class="npvol"><svg class="ic"><use href="#i-volume"/></svg><input id="npvolr" type="range" min="0" max="100" value="80" aria-label="Volume"><button id="npfav" aria-label="Favori"><svg class="ic"><use href="#i-heart"/></svg></button></div>
-</div>
-<dialog id="dlg"></dialog>
-<div id="toast"></div>
-<script type="module" src="app.js"></script>
+
+  <!-- ============ MINI LECTEUR ============ -->
+  <div class="mini-player" id="mini-player" role="region" aria-label="Lecteur" hidden>
+    <div class="mp-thumb" id="mp-thumb"></div>
+    <div class="mp-info">
+      <div class="mp-title" id="mp-title"></div>
+      <div class="mp-artist" id="mp-artist"></div>
+    </div>
+    <div class="mp-controls">
+      <button class="icon-btn mp-btn" id="mp-prev" type="button" aria-label="Titre précédent">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="2.4" height="14" rx="1" fill="currentColor"/><path d="M19 5v14l-9.5-7z" fill="currentColor"/></svg>
+      </button>
+      <button class="icon-btn mp-btn mp-toggle" id="mp-toggle" type="button" aria-label="Lecture">
+        <svg class="ic-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+        <svg class="ic-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1.2" fill="currentColor"/><rect x="14" y="4" width="4" height="16" rx="1.2" fill="currentColor"/></svg>
+      </button>
+      <button class="icon-btn mp-btn" id="mp-next" type="button" aria-label="Titre suivant">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16.6" y="5" width="2.4" height="14" rx="1" fill="currentColor"/><path d="M5 5v14l9.5-7z" fill="currentColor"/></svg>
+      </button>
+      <button class="icon-btn mp-btn mp-dismiss" id="mp-close" type="button" aria-label="Arrêter la lecture">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <button class="mp-progress" id="mp-progress" type="button" aria-label="Position dans le titre">
+      <span class="mp-progress-fill" id="mp-progress-fill"></span>
+    </button>
+  </div>
+
+  <!-- ============ NAVIGATION BASSE (mobile) ============ -->
+  <nav class="bottom-nav" aria-label="Navigation">
+    <span class="bn-indicator" aria-hidden="true"></span>
+    <button class="bn-item btn-ripple active" type="button" data-view="accueil" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z" fill="currentColor"/></svg>
+      <span>Accueil</span>
+    </button>
+    <button class="bn-item btn-ripple" type="button" data-view="recherche">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span>Recherche</span>
+    </button>
+    <button class="bn-item btn-ripple" type="button" data-view="bibliotheque">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 4v16M10 4v16M15 4l4 16"/></svg>
+      <span>Bibliothèque</span>
+    </button>
+    <button class="bn-item btn-ripple" type="button" data-view="premium">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="m3 8 4.5 5L12 5l4.5 8L21 8l-2 11H5z"/></svg>
+      <span>Premium</span>
+    </button>
+  </nav>
+
+  <input type="file" id="file-input" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.oga,.opus,.flac" multiple hidden />
+  <input type="file" id="folder-input" webkitdirectory directory multiple hidden />
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="music-catalog.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>

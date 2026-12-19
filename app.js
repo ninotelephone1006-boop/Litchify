@@ -1,652 +1,1163 @@
-import {YT_KEY,FIREBASE,AUDIO_PROXY} from './config.js';
-import {createAudioEngine,streamUrl} from './audio-engine.js';
-import {GUARD_CONFIG,createGuard,stepGuard,guardSeek,markReload,resumePosition,noteEnded} from './player-guard.js';
-/* Firebase est importé EN DIFFÉRÉ (uniquement si configuré) : les imports
-   statiques gstatic bloquaient l'exécution du module, donc le montage du
-   lecteur YouTube et le premier clic sur un titre. */
+/* ===== Litchy — lecteur local : seuls les fichiers ajoutés par l'utilisateur sont lus ===== */
+(function () {
+  "use strict";
 
-/* ---------- utilitaires ---------- */
-const ic=n=>`<svg class="ic"><use href="#i-${n}"/></svg>`;
-const $=s=>document.querySelector(s);
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt=s=>{s=Math.floor(s||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=String(s%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`};
-const iso=d=>{const m=/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(d||'');return m?(+m[1]||0)*3600+(+m[2]||0)*60+(+m[3]||0):0};
-let tt;const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2200)};
-const T={},lists={},C={};
-const reg=(n,a)=>{lists[n]=a;a.forEach(t=>T[t.id]=t);return a};
-const cached=(k,f)=>C[k]||(C[k]=f().catch(e=>{delete C[k];throw e}));
+  /* ---------- Raccourcis ---------- */
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  const VIEWS = ["accueil", "recherche", "bibliotheque", "premium"];
+  const HISTORY_KEY = "litchy:recherches";
+  const RECENTS_KEY = "litchy:ecoutes";
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-/* ---------- données : localStorage + Firebase ---------- */
-const LS='litchify:v1',blank=()=>({recents:[],favs:[],playlists:[],artists:[],searches:[]});
-let S={...blank(),...JSON.parse(localStorage.getItem(LS)||'{}')},auth,db,uid,st_;
-let FB=null,doc=null,setDoc=null;   // remplis par l'import différé de Firebase
-function save(){localStorage.setItem(LS,JSON.stringify(S));clearTimeout(st_);if(db&&uid)st_=setTimeout(()=>setDoc(doc(db,'users',uid),S).catch(console.error),800)}
-function authUI(u){const b=$('#auth');b.textContent=u&&!u.isAnonymous?`Déconnexion (${(u.displayName||u.email||'').split(' ')[0]})`:'Se connecter avec Google';b.onclick=()=>u&&!u.isAnonymous?(FB&&FB.signOut(auth)):(FB&&FB.signInWithPopup(auth,new FB.GoogleAuthProvider()).catch(e=>toast(e.message)))}
-if(FIREBASE.apiKey)(async()=>{try{
-  const app=(await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js')).initializeApp(FIREBASE);
-  FB=await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js');
-  const F=await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js');
-  doc=F.doc;setDoc=F.setDoc;
-  auth=FB.getAuth(app);db=F.getFirestore(app);
-  FB.onAuthStateChanged(auth,async u=>{
-    if(!u)return FB.signInAnonymously(auth).catch(console.error);
-    uid=u.uid;authUI(u);
-    try{const s=await F.getDoc(doc(db,'users',uid));if(s.exists()){S={...blank(),...s.data()};localStorage.setItem(LS,JSON.stringify(S))}else save()}catch(e){console.error(e);toast('Firebase : '+e.code)}
-    route();
-  });
-}catch(e){console.warn('Firebase indisponible',e)}})();
-else{$('#auth').textContent='Mode local (Firebase non configuré)';$('#auth').disabled=true}
+  const ICON_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>';
+  const ICON_PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1.2" fill="currentColor"/><rect x="14" y="4" width="4" height="16" rx="1.2" fill="currentColor"/></svg>';
+  const ICON_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5"/></svg>';
+  const ICON_NOTE = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>';
+  const ICON_CLOCK = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
+  const ICON_PERSON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.3-3.3 4-4.8 7-4.8s5.7 1.5 7 4.8"/></svg>';
+  const ICON_GRID = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>';
 
-/* ---------- API YouTube Data v3 ---------- */
-async function api(p,q){
-  if(!YT_KEY||/VOTRE/.test(YT_KEY))throw new Error('Clé API YouTube manquante : renseigne-la dans config.js');
-  const r=await fetch('https://www.googleapis.com/youtube/v3/'+p+'?'+new URLSearchParams({...q,key:YT_KEY})),j=await r.json();
-  if(!r.ok)throw new Error(j.error?.message||'Erreur API YouTube');return j}
-const mapV=v=>{const s=v.snippet,live=s.liveBroadcastContent==='live',t={id:v.id,t:s.title,a:s.channelTitle.replace(/ - Topic$/,''),th:(s.thumbnails.high||s.thumbnails.medium||s.thumbnails.default).url,d:live?0:iso(v.contentDetails?.duration),...(live?{live:true}:{})};T[t.id]=t;return t};
-const vids=async ids=>ids.length?(await api('videos',{part:'snippet,contentDetails,status',id:ids.join(',')})).items.filter(v=>v.status?.embeddable).map(mapV):[];
-const searchTracks=async q=>vids((await api('search',{part:'snippet',type:'video',videoCategoryId:'10',videoEmbeddable:'true',maxResults:20,q})).items.map(i=>i.id?.videoId).filter(Boolean));
-const searchOther=async(q,type)=>(await api('search',{part:'snippet',type,maxResults:16,q})).items;
-const plItems=async id=>vids((await api('playlistItems',{part:'contentDetails',playlistId:id,maxResults:50})).items.map(i=>i.contentDetails.videoId));
-const chanTop=async id=>vids((await api('search',{part:'snippet',type:'video',channelId:id,order:'viewCount',videoEmbeddable:'true',maxResults:25})).items.map(i=>i.id?.videoId).filter(Boolean));
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  function fmtTime(sec) {
+    if (!isFinite(sec) || sec < 0) return "";
+    const s = Math.floor(sec % 60), m = Math.floor(sec / 60);
+    return m + ":" + (s < 10 ? "0" : "") + s;
+  }
+  function uid() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+  function hueFor(str) {
+    let h = 0;
+    for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) % 360;
+    return h;
+  }
 
-/* ---------- lecteur : moteur YouTube invisible (nocookie + secours) et filtrage silencieux ---------- */
-const YT_HOSTS=['https://www.youtube-nocookie.com','https://www.youtube.com'];
-const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-let P,ready=false,hostIdx=0,hostFallbackTried=false,readyTimer=null;
-let Q=[],qi=-1,shuf=false,rep=0,drag=false,npdrag=false,currentId='';
-/* Anti-pub : on démarre TOUJOURS muet, même sur iPhone.
-   L'ancien mode « directAudio » (démarrage non muet sur iOS) laissait passer
-   toutes les pré-rolls avec le son : c'est la cause n°1 des pubs audibles sur
-   téléphone. Le son n'est rendu qu'après vérification par le garde, puis un
-   geste utilisateur si Safari bloque l'unMute asynchrone. */
-let directAudio=false,userPaused=false;
-let guard=createGuard(0,0,{startMuted:true});
-/* Détecteurs neutralisés quand la page est cachée (l'OS bride setInterval). */
-const BG_CONFIG={...GUARD_CONFIG,freezeAdMs:1e9,seekLockMs:1e9,seekLockGraceMs:1e9,startMissedMs:1e9};
-let appliedMute=null,muteCmdAt=0,unmuteAttemptAt=0,unmuteRetries=0,uiTick=0,errStreak=0,loadSeq=0;
-const curVol=()=>+($('#volr')?.value??80);
-/* Diagnostic discret (console uniquement) : ?debug=1 affiche chaque décision du filtre. */
-const debugAd=/[?&]debug=1\b/.test(location.search);
-let adLog=0;
-const logAd=(...a)=>{if(debugAd&&adLog++<120)console.info('%c[anti-pub]','color:#ffd60a',...a)};
-/* Durées de morceaux déjà confirmées (localStorage) : permet de reconnaître une pub
-   de 30 s pour un morceau qui dure 3 min, même si la durée API est absente. */
-const DURKEY='litchify:durs';
-let realDurs={};
-try{realDurs=JSON.parse(localStorage.getItem(DURKEY)||'{}')||{}}catch{realDurs={}}
-function rememberDur(t,d){if(!t?.id||!(d>0))return;if(realDurs[t.id]&&Math.abs(realDurs[t.id]-d)<4)return;realDurs[t.id]=Math.round(d*10)/10;const keys=Object.keys(realDurs);if(keys.length>400)keys.slice(0,keys.length-400).forEach(k=>delete realDurs[k]);try{localStorage.setItem(DURKEY,JSON.stringify(realDurs))}catch{}}
-const setPlayIcons=playing=>{const h=ic(playing?'pause':'play');$('#play').innerHTML=h;const b=$('#npplay');if(b)b.innerHTML=h};
-const setLoading=on=>{['#play','#npplay'].forEach(s=>$(s)?.classList.toggle('loading',on))};
-const setText=(sel,v)=>{const e=$(sel);if(e&&e.textContent!==v)e.textContent=v};
-const isPlayerMuted=()=>{try{return typeof P?.isMuted==='function'?P.isMuted():null}catch{return null}};
-function applyMute(m,force=false,now=performance.now(),playing=false,fromUser=false){
-  if(!ready||!P||typeof P.mute!=='function')return;
-  const real=isPlayerMuted();
-  if(m){
-    /* Double silence (mute + volume 0) : YouTube peut se dé-muter de l'intérieur
-       de l'iframe pendant une pub (voir ivLyrics PR #129). On re-mute dès que
-       isMuted() repasse à false, sans attendre 250 ms (fuite audible). */
-    if(force||appliedMute!==true||(real===false&&now-muteCmdAt>=80)){
-      appliedMute=true;muteCmdAt=now;unmuteAttemptAt=0;unmuteRetries=0;
-      try{P.mute();P.setVolume(0)}catch{}
+  /* ---------- Toast ---------- */
+  const toastEl = $("#toast");
+  let toastTimer = null;
+  function toast(message, isError) {
+    if (!toastEl || !message) return;
+    toastEl.textContent = message;
+    toastEl.classList.toggle("toast--error", !!isError);
+    toastEl.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2800);
+  }
+
+  /* ---------- Salutation réelle selon l'heure ---------- */
+  const greetingEl = $("#greeting");
+  if (greetingEl) {
+    const hour = new Date().getHours();
+    greetingEl.textContent = hour >= 5 && hour < 18 ? "Bonjour !" : "Bonsoir !";
+  }
+
+  /* ---------- Navigation entre les vues (hash + boutons retour) ---------- */
+  const viewPanels = {};
+  $$("[data-view-panel]").forEach((el) => { viewPanels[el.dataset.viewPanel] = el; });
+  const bnIndicator = $(".bn-indicator");
+  const sideIndicator = $(".side-indicator");
+  let currentView = null;
+
+  function viewFromHash() {
+    const name = location.hash.replace(/^#\/?/, "");
+    return VIEWS.includes(name) ? name : "accueil";
+  }
+
+  function placeSideIndicator() {
+    if (!sideIndicator) return;
+    const active = $(".side-link.active");
+    if (!active || active.offsetParent === null) return;
+    sideIndicator.style.transform = "translateY(" + active.offsetTop + "px)";
+    sideIndicator.style.height = active.offsetHeight + "px";
+  }
+
+  function showView(name) {
+    if (!VIEWS.includes(name)) name = "accueil";
+    if (name === currentView) return;
+    const prevIndex = VIEWS.indexOf(currentView);
+    const nextIndex = VIEWS.indexOf(name);
+
+    if (currentView && viewPanels[currentView]) {
+      viewPanels[currentView].hidden = true;
+      viewPanels[currentView].classList.remove("view-in-forward", "view-in-back");
     }
-    return;
+    const next = viewPanels[name];
+    next.hidden = false;
+    const anim = prevIndex === -1 || nextIndex >= prevIndex ? "view-in-forward" : "view-in-back";
+    next.classList.remove("view-in-forward", "view-in-back");
+    void next.offsetWidth;
+    next.classList.add(anim);
+    currentView = name;
+
+    $$(".side-link, .bn-item").forEach((el) => {
+      const on = el.dataset.view === name;
+      el.classList.toggle("active", on);
+      if (on) el.setAttribute("aria-current", "page");
+      else el.removeAttribute("aria-current");
+    });
+    if (bnIndicator) bnIndicator.style.setProperty("--i", String(nextIndex));
+    placeSideIndicator();
   }
-  const switching=force||appliedMute!==false;
-  const needRetry=!switching&&playing&&real===true&&now-unmuteAttemptAt>=350&&unmuteRetries<3;
-  if(switching||needRetry){
-    appliedMute=false;
-    unmuteAttemptAt=fromUser?0:now;
-    unmuteRetries=switching?0:unmuteRetries+1;
-    try{P.unMute();P.setVolume(curVol())}catch{}
+
+  function navigate(name) {
+    if (!VIEWS.includes(name)) name = "accueil";
+    if (location.hash === "#" + name) showView(name);
+    else location.hash = name;
   }
-}
-const videoIdOf=u=>{try{return u?new URL(u).searchParams.get('v')||'':''}catch{return ''}};
-function getLoadedVideoId(vd){
-  // getVideoData() n'est pas documenté et peut manquer ou mentir : getVideoUrl()
-  // reste la source officielle. Les implémentations ne remplacent pas toujours
-  // l'URL pendant une pub, mais quand elles le font, c'est le signal le plus sûr
-  // (cas d'une pub dont l'horloge avance comme si c'était le morceau).
-  const urlId=videoIdOf(P.getVideoUrl?.()||'');
-  if(vd?.video_id)return vd.video_id;
-  return urlId;
-}
-/* Diagnostic d'activité de l'iframe (cross-origin) : pendant une pub, le rendu
-   de l'iframe reste actif même son coupé. On mesure le débit réel de rAF dans
-   l'iframe ; un débit qui s'effondre (<8 img/s sur 3 s) alors que l'API ne signale
-   rien est un indice de pub. (Sans effet si le navigateur refroidit l'iframe.) */
-let iframeRafCount=0,iframeRafAt=0,iframeBusy=false,iframeLowStreak=0;
-function probeIframeActivity(){
-  if(!ready)return;
-  /* Onglet caché : le rAF est étranglé par l'OS (0 img/s) même pour la musique.
-     Ne pas en déduire une pub, sinon on coupe la musique en arrière-plan. */
-  if(document.hidden){iframeBusy=false;return}
-  const win=P?.getIframe?.()?.contentWindow;
-  if(!win||typeof win.requestAnimationFrame!=='function')return;
-  if(!iframeRafAt){iframeRafAt=performance.now();iframeRafCount=0;}
-  try{
-    for(let i=0;i<4;i++)win.requestAnimationFrame(()=>{iframeRafCount++});
-  }catch{}
-  const dt=performance.now()-iframeRafAt;
-  if(dt>=1000){
-    /* Seuil volontairement très bas et confirmé sur 3 fenêtres : un téléphone
-       en économie d'énergie bride le rAF de l'iframe sans qu'il y ait de pub.
-       Un vrai rendu de pub tourne à bien plus de 8 img/s. */
-    const low=iframeRafCount/dt<8;
-    iframeLowStreak=low?iframeLowStreak+1:0;
-    iframeBusy=iframeLowStreak>=3;
-    iframeRafCount=0;iframeRafAt=performance.now();
-  }
-}
-function readSample(){
-  const t=Q[qi];if(!t)return null;
-  let vd={},st=-1,d=0,c=0;
-  try{vd=P.getVideoData?.()||{}}catch{}
-  try{st=P.getPlayerState();d=P.getDuration()||0;c=P.getCurrentTime()||0}catch{}
-  // Signaux internes du player, utilisés par de vrais lecteurs pour repérer les pubs :
-  // getAdState() et playerInfo.progressState.allowSeeking (verrouillé pendant une pub).
-  let adState=0,seekLocked=null;
-  try{if(typeof P.getAdState==='function')adState=Number(P.getAdState())||0}catch{}
-  try{
-    const ps=P.playerInfo?.progressState;
-    if(ps&&typeof ps.allowSeeking==='boolean')seekLocked=ps.allowSeeking;
-    else if(typeof P.getAllowSeeking==='function')seekLocked=Boolean(P.getAllowSeeking());
-  }catch{}
-  return{state:st,duration:d,currentTime:c,videoId:getLoadedVideoId(vd),urlId:videoIdOf(P.getVideoUrl?.()||''),expectedId:t.id,expectedDur:t.d||0,isAd:Boolean(vd.isAd)||adState===1,adState,seekLocked,silent:iframeBusy,isLive:Boolean(t.live)};
-}
-function updateProgress(r){
-  const t=Q[qi];if(!t)return;
-  const d=r.duration||t.d||0,c=Math.max(0,Math.min(r.displayTime||0,d||Infinity)),pct=d?c/d*100:0;
-  if(!drag){$('#seek').value=pct;setText('#cur',fmt(c))}
-  setText('#dur',fmt(d));
-  if(!$('#np').hidden){if(!npdrag)$('#npseek').value=pct;setText('#npcur',fmt(c));setText('#npdur',fmt(d))}
-  if(r.verified&&!r.ad&&d>0&&!t.live&&'mediaSession' in navigator&&navigator.mediaSession.setPositionState){
-    try{navigator.mediaSession.setPositionState({duration:d,playbackRate:1,position:Math.min(c,d)})}catch{}
-  }
-}
-/* Fin de morceau différée : les pubs post-roll (YouTube bascule alors en PLAYING
-   puis éventuellement en ENDED) ne doivent ni couper la musique ni sauter le titre. */
-let endTimer=null,endSeq=0;
-function markEnded(now){
-  clearTimeout(endTimer);
-  const seq=++endSeq;
-  endTimer=setTimeout(()=>settleEnded(seq),Math.max(250,GUARD_CONFIG.postAdConfirmMs+150));
-}
-function settleEnded(seq){
-  if(seq!==endSeq||!ready||!Q[qi])return;
-  const st=P?.getPlayerState?.();
-  if(st===1||st===3)return;                 // une lecture (pub ou musique) a repris : pas la fin
-  const now=performance.now();
-  const recentAd=guard.adActive||(now-guard.lastAdAt<GUARD_CONFIG.postAdWindowMs);
-  if(recentAd&&guard.reloads<GUARD_CONFIG.maxReloads){
-    // Une pub a été jouée en fin de morceau : on revient proprement au titre
-    // (reprise muette) et on laisse la vraie fin suivre, sans sauter de piste.
-    logAd('pub de fin de morceau, reprise du titre');
-    reloadBypass();
-    return;
-  }
-  if(!guard.verified&&guard.lastAdAt===-Infinity)return;  // le lecteur n'a jamais démarré
-  if(st!==0)return;                         // ni fin ni relecture : on ne touche à rien
-  if(rep===2){guardSeek(guard,0,now,false);try{P.seekTo(0,true);P.playVideo()}catch{}}
-  else next(true);
-}
-let lastRate=1;
-function tickGuard(){
-  if(!ready||!P||!Q[qi]||typeof P.getDuration!=='function')return;
-  probeIframeActivity();
-  const s=readSample();if(!s)return;
-  const now=performance.now(),r=stepGuard(guard,s,now,document.hidden?BG_CONFIG:GUARD_CONFIG);
-  if(s.state===1){endSeq++;clearTimeout(endTimer)}   // une lecture reprend : ce n'était pas la fin
-  if(r.justBlocked)logAd('pub détectée',guard.adKind,'durée lecteur',s.duration.toFixed(1),'durée morceau',(guard.realDur||s.expectedDur||0).toFixed(1));
-  if(r.justUnmuted)logAd('musique confirmée, son rétabli', {dur:guard.realDur});
-  if(r.verified&&guard.realDur>0)rememberDur(Q[qi],guard.realDur);
-  applyMute(r.muted,false,now,s.state===1,false);
-  /* Pendant une pub : on accélère à 16x pour la brûler vite (technique des
-     bloqueurs d'ads), puis on revient à 1x dès la musique confirmée. */
-  const wantRate=r.ad?16:1;
-  if(wantRate!==lastRate&&typeof P.setPlaybackRate==='function'){
-    lastRate=wantRate;try{P.setPlaybackRate(wantRate)}catch{}
-  }
-  if(r.action?.type==='seek-end'){
-    try{P.seekTo(r.action.to,true)}catch{}
-  }else if(r.action?.type==='reload'){
-    applyMute(true,true,now,false,false);
-    lastRate=1;try{P.setPlaybackRate(1)}catch{}
-    try{P.loadVideoById({videoId:s.expectedId,startSeconds:r.action.start})}catch{}
-  }
-  setLoading(s.state===3||r.ad||(s.state===1&&r.muted));
-  if(s.state===1&&!r.ad&&!r.muted)setPlayIcons(true);
-  // Vérification silencieuse toutes les 80 ms ; rafraîchissement du DOM à ~6 Hz
-  if(++uiTick%2===0||r.justBlocked||r.justUnmuted||r.action)updateProgress(r);
-}
-function reloadBypass(){
-  if(!ready||!Q[qi])return;
-  endSeq++;clearTimeout(endTimer);
-  const now=performance.now(),start=markReload(guard,resumePosition(guard,Q[qi].d),now);
-  applyMute(true,true,now,false,false);
-  lastRate=1;try{P.setPlaybackRate(1)}catch{}
-  try{P.loadVideoById({videoId:Q[qi].id,startSeconds:start})}catch{}
-}
-function patchIframe(){
-  try{
-    const f=P?.getIframe?.();if(!f)return;
-    f.setAttribute('allow','accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share');
-    f.setAttribute('referrerpolicy','strict-origin-when-cross-origin');
-    f.setAttribute('tabindex','-1');
-    f.setAttribute('aria-hidden','true');
-  }catch{}
-}
-function switchHost(nextIdx){
-  clearTimeout(readyTimer);
-  hostIdx=nextIdx;ready=false;appliedMute=null;
-  if(Q[qi])setLoading(true);
-  try{P?.destroy?.()}catch{}
-  P=null;
-  const wrap=$('#vid');if(wrap)wrap.innerHTML='<div id="yt"></div>';
-  mountPlayer();
-}
-function mountPlayer(){
-  if(!window.YT?.Player||P)return;   // P : jamais deux players (API prête avant le module)
-  clearTimeout(readyTimer);
-  const pv={controls:0,rel:0,fs:0,iv_load_policy:3,disablekb:1,cc_load_policy:0,playsinline:1,hl:'fr',mute:1};
-  if(location.protocol==='http:'||location.protocol==='https:')pv.origin=location.origin;
-  const myHost=hostIdx;
-  P=new YT.Player('yt',{host:YT_HOSTS[myHost],width:'200',height:'200',playerVars:pv,events:{
-    onReady:()=>{
-      if(myHost!==hostIdx)return;
-      clearTimeout(readyTimer);ready=true;patchIframe();
-      /* Démarrage muet au niveau player (mute:1) : aucune pub audible avant
-         même la première vérification du garde. */
-      try{P.mute();P.setVolume(0)}catch{}
-      applyMute(true,true,performance.now(),false,true);
-      if(Q[qi]){
-        const start=guard.startAt;
-        try{P.loadVideoById(start>0?{videoId:Q[qi].id,startSeconds:start}:Q[qi].id)}catch{}
+
+  $$("[data-view]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      navigate(el.dataset.view);
+    });
+  });
+  window.addEventListener("hashchange", () => showView(viewFromHash()));
+  showView(viewFromHash());
+  window.addEventListener("resize", placeSideIndicator);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(placeSideIndicator);
+
+  /* ---------- Onglets (catégories Accueil + filtres Bibliothèque) ---------- */
+  function activateChip(nav, tab) {
+    const target = document.getElementById(nav.dataset.target);
+    if (!target) return;
+    $$(".chip", nav).forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    $$("[data-tab-panel]", target).forEach((panel) => {
+      if (panel.dataset.tabPanel === tab) {
+        panel.hidden = false;
+        panel.classList.remove("tab-in");
+        void panel.offsetWidth;
+        panel.classList.add("tab-in");
+      } else {
+        panel.hidden = true;
       }
-    },
-    onStateChange:e=>{
-      if(myHost!==hostIdx)return;
-      handlePlayerState(e.data);
-    },
-    onAutoplayBlocked:()=>{
-      if(myHost!==hostIdx)return;
-      handleAutoplayBlocked();
-    },
-    onError:e=>{
-      if(myHost!==hostIdx)return;
-      handlePlayerError(e?.data);
-    }}});
-  patchIframe();
-  if(myHost===0&&!hostFallbackTried){
-    readyTimer=setTimeout(()=>{if(!ready&&hostIdx===0){hostFallbackTried=true;switchHost(1)}},6000);
+    });
   }
-}
-window.onYouTubeIframeAPIReady=mountPlayer;
-
-/* ---------- état du lecteur, commun à l'iframe YouTube et au moteur audio ---------- */
-function handlePlayerState(st){
-  const now=performance.now();
-  /* Coupe immédiate dès que PLAYING démarre sans musique confirmée :
-     ne pas attendre le prochain tick (80 ms) pendant lequel la pub sonne. */
-  if(st===1&&!guard.verified)applyMute(true,true,now,false,false);
-  // Si le navigateur met en pause juste après un unMute() asynchrone (Safari),
-  // on reste muet et on demande un geste utilisateur pour rendre le son.
-  if(st===2&&!userPaused&&!guard.adActive&&unmuteAttemptAt&&now-unmuteAttemptAt<900){
-    unmuteAttemptAt=0;setLoading(false);setPlayIcons(false);
-    toast('Appuie sur Lecture pour activer le son');
-    return;
-  }
-  setPlayIcons(st===1);
-  if(st===2||st===-1||st===5)setLoading(false);
-  if(st===3)setLoading(true);
-  if('mediaSession' in navigator)navigator.mediaSession.playbackState=st===1?'playing':'paused';
-  if(st===1)errStreak=0;
-  if(st===0){
-    if(!Q.length||!guard.sawTransition)return;
-    setLoading(false);
-    // YouTube enchaîne très souvent une pub APRÈS le morceau (post-roll) en
-    // ré-affichant l'état PLAYING : on ne saute donc pas le titre tout de suite.
-    // On attend quelques instants ; si une lecture reprend, ce n'est pas la fin.
-    // Le morceau ne se termine vraiment qu'une fois la pub passée en silence
-    // (voir settleEnded()).
-    noteEnded(guard,now,P.getDuration?.()||Q[qi]?.d||0);
-    markEnded(now);
-    return;
-  }
-  tickGuard();
-}
-let autoplayToastAt=0;
-function handleAutoplayBlocked(){
-  /* Autoplay bloqué : on reste muet (anti-pub) et on attend le geste.
-     Un seul message toutes les 8 s (le chien de garde d'arrière-plan réessaie). */
-  unmuteAttemptAt=0;setLoading(false);setPlayIcons(false);
-  const now=performance.now();
-  if(now-autoplayToastAt<8000)return;
-  autoplayToastAt=now;
-  toast('Appuie sur Lecture pour lancer la musique');
-}
-function handlePlayerError(code){
-  setLoading(false);
-  if(!usingAudio){
-    if((code===153||code===5)&&hostIdx===0&&!hostFallbackTried){
-      hostFallbackTried=true;switchHost(1);return;
-    }
-  }
-  if(!Q.length)return;
-  if(code===153){setPlayIcons(false);toast('Lecteur YouTube bloqué (erreur 153)');return}
-  if(++errStreak>=Q.length){setPlayIcons(false);toast('Aucun titre lisible dans cette liste');return}
-  toast('Vidéo non lisible, titre suivant');next(true);
-}
-
-/* ---------- moteur audio sans pub (optionnel, voir AUDIO_PROXY) ---------- */
-let usingAudio=false;
-function mountAudioEngine(){
-  if(usingAudio)return;
-  usingAudio=true;hostIdx=-1;
-  const el=document.getElementById('aud')||Object.assign(document.createElement('audio'),{id:'aud'});
-  el.setAttribute('playsinline','');
-  el.setAttribute('preload','auto');
-  if(!el.isConnected)document.body.append(el);
-  P=createAudioEngine({
-    el,
-    urlFor:id=>streamUrl(AUDIO_PROXY,id),
-    onState:st=>{if(usingAudio)handlePlayerState(st)},
-    onAutoplayBlocked:()=>handleAutoplayBlocked(),
+  $$(".chips[data-target]").forEach((nav) => {
+    $$(".chip", nav).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.classList.contains("active")) return;
+        activateChip(nav, btn.dataset.tab);
+      });
+    });
   });
-  ready=true;
-  try{P.mute();P.setVolume(0)}catch{}
-  applyMute(true,true,performance.now(),false,true);
-  if(Q[qi]){
-    const start=guard.startAt;
-    try{P.loadVideoById(start>0?{videoId:Q[qi].id,startSeconds:start}:Q[qi].id)}catch{}
+
+  /* =====================================================================
+     BIBLIOTHÈQUE LOCALE (IndexedDB) — aucun titre inventé
+     ===================================================================== */
+  let tracks = []; // triés du plus récent au plus ancien
+  const lists = {}; // clé -> liste d'ids (file de lecture)
+  /* Catalogue du dossier Music/ (fichiers du dépôt, définis dans music-catalog.js) */
+  const CATALOG = window.LITCHY_CATALOG && Array.isArray(window.LITCHY_CATALOG.tracks)
+    ? window.LITCHY_CATALOG
+    : { covers: [], tracks: [] };
+  const CATALOG_HIDDEN_KEY = "litchy:catalogue-masques";
+  let catalogHidden = new Set();
+  try {
+    const saved = JSON.parse(localStorage.getItem(CATALOG_HIDDEN_KEY) || "[]");
+    if (Array.isArray(saved)) catalogHidden = new Set(saved.filter((x) => typeof x === "string"));
+  } catch (e) { catalogHidden = new Set(); }
+  function saveCatalogHidden() {
+    try { localStorage.setItem(CATALOG_HIDDEN_KEY, JSON.stringify(Array.from(catalogHidden))); } catch (e) { /* mémoire seule */ }
   }
-}
-function injectYTApi(){
-  const s=Object.assign(document.createElement('script'),{src:'https://www.youtube.com/iframe_api'});
-  s.onerror=()=>toast('Impossible de charger le lecteur YouTube');
-  document.head.append(s);
-}
-if(AUDIO_PROXY)mountAudioEngine();
-else if(window.YT?.Player)mountPlayer();
-else{
-  /* index.html précharge l'API (drapeau __ytTag) en parallèle du module : le
-     lecteur démarre dès que l'API est prête, même pour un premier clic très
-     rapide. Repli si la page ne le fait pas ou si ce premier essai a échoué. */
-  window.__ytFailed=()=>{if(P||usingAudio||window.__ytRetried)return;window.__ytRetried=1;injectYTApi()};
-  if(!window.__ytTag||window.__ytApiFailed)window.__ytFailed();
-}
-const isFav=id=>S.favs.some(x=>x.id===id);
-const favnow=()=>{const t=Q[qi],on=!!t&&isFav(t.id),b=$('#favnow');b.innerHTML=ic(on?'hearton':'heart');b.classList.toggle('on',on);const nb=$('#npfav');if(nb){nb.innerHTML=ic(on?'hearton':'heart');nb.classList.toggle('on',on)}};
-const syncCurRows=()=>{const id=Q[qi]?.id;document.querySelectorAll('.row[data-act="play"]').forEach(el=>{const l=lists[el.dataset.l];el.classList.toggle('cur',!!id&&l?.[+el.dataset.i]?.id===id)})};
-function playList(l,i){if(!l.length)return;errStreak=0;Q=l.slice();qi=i;load()}
-function load(){
-  const t=Q[qi];if(!t)return;
-  const prevId=currentId&&currentId!==t.id?currentId:'';
-  currentId=t.id;
-  loadSeq++;endSeq++;clearTimeout(typeof endTimer!=='undefined'?endTimer:0);
-  userPaused=false;unmuteAttemptAt=0;unmuteRetries=0;
-  const now=performance.now();
-  // Toujours muet au chargement (pub pré-roll comprise) : le son revient quand
-  // le garde a confirmé la vraie piste, sur tous les appareils.
-  guard=createGuard(now,0,{startMuted:true,prevVideoId:prevId,isLive:!!t.live});
-  guard.realDur=realDurs[t.id]||0;    // avance la protection anti-pub dès le 1er démarrage
-  guard.endedAt=0;
-  lastRate=1;try{P?.setPlaybackRate?.(1)}catch{}
-  /* Sonde d'activité de l'iframe remise à zéro à chaque titre : sinon un rAF
-     ralenti sur le titre précédent (économie d'énergie) garderait le nouveau
-     titre « silencieux » et retarderait encore plus le démarrage du son. */
-  iframeRafCount=0;iframeRafAt=0;iframeBusy=false;iframeLowStreak=0;
-  applyMute(true,true,now,false,true);
-  $('#vid').classList.add('on');document.body.classList.add('has');
-  $('#cov').src=t.th;$('#cov').hidden=false;$('#tt').textContent=t.t;$('#ar').textContent=t.a;document.title=t.t+' · LITCHIFY';
-  const nc=$('#npcov');if(nc){nc.src=t.th;$('#npbgimg').src=t.th;$('#nptt').textContent=t.t;$('#npar').textContent=t.a;$('#npdur').textContent=fmt(t.d);$('#npcur').textContent='0:00';$('#npseek').value=0}
-  $('#seek').value=0;$('#cur').textContent='0:00';$('#dur').textContent=fmt(t.d);setPlayIcons(false);setLoading(true);
-  if(ready){try{P.loadVideoById(t.id)}catch{}}
-  if(!t.d&&!t.live){ // durée absente (anciens favoris/historique) : on la récupère en arrière-plan
-    const id=t.id;
-    vids([id]).then(([v])=>{if(!v)return;if(v.live){t.live=true;if(Q[qi]?.id===id)guard.isLive=true}else if(v.d){t.d=v.d;if(Q[qi]?.id===id){setText('#dur',fmt(v.d));setText('#npdur',fmt(v.d))}}}).catch(()=>{});
+  function catalogTracks() {
+    const out = [];
+    CATALOG.tracks.forEach((c, i) => {
+      if (!c || !c.src || catalogHidden.has(c.id)) return;
+      const cover = typeof c.cover === "number" && CATALOG.covers[c.cover] ? CATALOG.covers[c.cover] : null;
+      out.push({
+        id: c.id,
+        title: c.title || "Titre sans nom",
+        artist: c.artist || "Artiste inconnu",
+        album: c.album || "",
+        genre: c.genre || "",
+        cover,
+        src: c.src,
+        duration: c.duration || null,
+        addedAt: 0,
+        catalog: true,
+      });
+    });
+    return out;
   }
-  S.recents=[t,...S.recents.filter(x=>x.id!==t.id)].slice(0,100);save();favnow();syncCurRows();
-  if('mediaSession' in navigator){navigator.mediaSession.metadata=new MediaMetadata({title:t.t,artist:t.a,artwork:[{src:t.th}]})}
-}
-function next(auto){
-  if(!Q.length)return;
-  if(shuf&&Q.length>1){let n;do n=Math.random()*Q.length|0;while(n===qi);qi=n}
-  else{qi++;if(qi>=Q.length){if(rep===1||!auto)qi=0;else{qi=Q.length-1;setLoading(false);setPlayIcons(false);return}}}
-  load()}
-function prev(){if(!Q.length)return;if(ready&&guard.verified&&!guard.adActive&&guard.lastGoodTime>3)return seekSec(0);qi=Math.max(0,qi-1);load()}
-const toggle=()=>{
-  if(!ready||!Q.length)return;
-  const st=P.getPlayerState();
-  if(st===1){
-    if(guard.verified&&!guard.muted&&isPlayerMuted()===true){applyMute(false,true,performance.now(),true,true);return}
-    userPaused=true;P.pauseVideo();
-  }else{
-    userPaused=false;
-    if(!guard.adActive){
-      if(guard.verified&&!guard.muted)applyMute(false,true,performance.now(),false,true);
+  const coverUrls = new Map();
+  const audioUrls = new Map();
+
+  let dbPromise = null;
+  function openDB() {
+    if (!("indexedDB" in window)) return Promise.reject(new Error("IndexedDB indisponible"));
+    if (!dbPromise) {
+      dbPromise = new Promise((resolve, reject) => {
+        const req = indexedDB.open("litchy", 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("tracks")) db.createObjectStore("tracks", { keyPath: "id" });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
     }
-    P.playVideo();
+    return dbPromise;
   }
-};
-const openNP=()=>{if(!Q[qi])return;$('#np').hidden=false};
-const closeNP=()=>{$('#np').hidden=true};
-function seekSec(target){
-  if(!ready||!Q[qi])return;
-  const d=guard.realDur||Q[qi].d||(!guard.adActive?P.getDuration():0)||0;
-  const to=Math.max(0,d?Math.min(target,d-0.2):target);
-  const cancelAd=guard.adActive;
-  const now=performance.now();
-  guardSeek(guard,to,now,cancelAd);
-  if(cancelAd){
-    // Pendant une pub : recharge le titre à la position choisie (compté comme
-    // contournement pour que le moteur ne boucle pas).
-    const start=markReload(guard,to,now);
-    applyMute(guard.muted,true,now,false,true);
-    try{P.loadVideoById({videoId:Q[qi].id,startSeconds:start})}catch{}
-  }else{
-    try{P.seekTo(to,true)}catch{}
-    updateProgress({duration:d,displayTime:to,verified:guard.verified,ad:false});
+  function dbGetAll() {
+    return openDB().then((db) => new Promise((resolve, reject) => {
+      const tx = db.transaction("tracks", "readonly");
+      const req = tx.objectStore("tracks").getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    }));
   }
-}
-const seekPct=pct=>{const d=guard.realDur||Q[qi]?.d||(ready&&!guard.adActive?P.getDuration():0)||0;if(d)seekSec(d*pct/100)};
-const setVol=v=>{
-  $('#volr').value=v;const n=$('#npvolr');if(n)n.value=v;
-  if(!ready||guard.adActive||guard.muted)return;
-  try{if(v>0)applyMute(false,true,performance.now(),false,true);P.setVolume(v)}catch{}
-};
-$('#play').onclick=toggle;$('#next').onclick=()=>next();$('#prev').onclick=prev;
-$('#shuf').onclick=e=>{shuf=!shuf;e.currentTarget.classList.toggle('on',shuf);$('#npshuf')?.classList.toggle('on',shuf)};
-$('#rep').onclick=e=>{rep=(rep+1)%3;const h=ic(rep===2?'repeat1':'repeat');e.currentTarget.innerHTML=h;e.currentTarget.classList.toggle('on',rep>0);const b=$('#nprep');if(b){b.innerHTML=h;b.classList.toggle('on',rep>0)}};
-$('#volr').oninput=e=>setVol(+e.target.value);
-$('#seek').oninput=()=>drag=true;
-$('#seek').onchange=e=>{drag=false;seekPct(+e.target.value)};
-/* Écran "Lecture en cours" : mêmes commandes que la barre, en grand */
-$('#npplay').onclick=toggle;$('#npnext').onclick=()=>next();$('#npprev').onclick=prev;
-$('#npshuf').onclick=e=>{shuf=!shuf;e.currentTarget.classList.toggle('on',shuf);$('#shuf').classList.toggle('on',shuf)};
-$('#nprep').onclick=e=>{rep=(rep+1)%3;const h=ic(rep===2?'repeat1':'repeat');e.currentTarget.innerHTML=h;e.currentTarget.classList.toggle('on',rep>0);const b=$('#rep');b.innerHTML=h;b.classList.toggle('on',rep>0)};
-$('#npvolr').oninput=e=>setVol(+e.target.value);
-$('#npseek').oninput=()=>npdrag=true;
-$('#npseek').onchange=e=>{npdrag=false;seekPct(+e.target.value)};
-$('#npfav').onclick=()=>{if(Q[qi]){tog(Q[qi]);favnow()}};
-$('#npclose').onclick=closeNP;
-$('#expand').onclick=openNP;$('#cov').onclick=openNP;
-document.querySelector('.now .txt')?.addEventListener('click',openNP);
-document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'&&!$('#np').hidden)closeNP();
-  if(e.code==='Space'&&Q.length&&!/INPUT|TEXTAREA|BUTTON|A/.test(document.activeElement?.tagName||'')){e.preventDefault();toggle()}
-});
-setInterval(tickGuard,80);
+  function dbPut(rec) {
+    return openDB().then((db) => new Promise((resolve, reject) => {
+      const tx = db.transaction("tracks", "readwrite");
+      tx.objectStore("tracks").put(rec);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    }));
+  }
+  function dbDelete(id) {
+    return openDB().then((db) => new Promise((resolve, reject) => {
+      const tx = db.transaction("tracks", "readwrite");
+      tx.objectStore("tracks").delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    }));
+  }
 
-/* ---------- lecture en arrière-plan (téléphone) ----------
-   Deux causes distinctes ont été identifiées (issues GitHub nakout-radio#25,
-   Schengatto/youtube-player, PlayerYT) :
-   1. l'OS suspend/bride l'onglet caché → nos timers ralentissent et le garde
-      anti-pub croyait à une horloge figée (donc pub) et coupait/rechargeait.
-   2. l'écran se verrouille → l'iframe YouTube est suspendue par le navigateur.
-   Correctifs : détecteurs insensibles au throttling quand la page est cachée,
-   Screen Wake Lock pendant la lecture, et reprise automatique au retour. */
-let wasPlayingBeforeHide=false,wakeSentinel=null,wakeWanted=false;
-async function keepScreenAwake(on){
-  wakeWanted=!!on;
-  try{
-    if(!('wakeLock' in navigator))return;
-    if(on){
-      if(wakeSentinel||document.hidden)return;
-      wakeSentinel=await navigator.wakeLock.request('screen');
-      wakeSentinel.addEventListener?.('release',()=>{wakeSentinel=null});
-    }else if(wakeSentinel){
-      const s=wakeSentinel;wakeSentinel=null;await s.release?.();
+  function coverUrl(track) {
+    if (!track.cover) return null;
+    if (typeof track.cover === "string") return track.cover; // pochette du catalogue (data URL)
+    if (!coverUrls.has(track.id)) coverUrls.set(track.id, URL.createObjectURL(track.cover));
+    return coverUrls.get(track.id);
+  }
+  function audioUrl(track) {
+    if (track.src) return track.src; // fichier du dossier Music/
+    if (!audioUrls.has(track.id)) audioUrls.set(track.id, URL.createObjectURL(track.file));
+    return audioUrls.get(track.id);
+  }
+  function revokeUrls(id) {
+    if (coverUrls.has(id)) { URL.revokeObjectURL(coverUrls.get(id)); coverUrls.delete(id); }
+    if (audioUrls.has(id)) { URL.revokeObjectURL(audioUrls.get(id)); audioUrls.delete(id); }
+  }
+
+  /* ---------- Lecture des tags ID3 (titre, artiste, album, genre, pochette) ---------- */
+  function decodeBytes(bytes, enc) {
+    try {
+      if (enc === 0) return new TextDecoder("windows-1252").decode(bytes);
+      if (enc === 3) return new TextDecoder("utf-8").decode(bytes);
+      if (enc === 1 || enc === 2) {
+        let data = bytes;
+        let bigEndian = enc === 2;
+        if (enc === 1 && bytes.length >= 2) {
+          if (bytes[0] === 0xfe && bytes[1] === 0xff) { bigEndian = true; data = bytes.subarray(2); }
+          else if (bytes[0] === 0xff && bytes[1] === 0xfe) { bigEndian = false; data = bytes.subarray(2); }
+        }
+        if (bigEndian) {
+          const swapped = new Uint8Array(data.length - (data.length % 2));
+          for (let i = 0; i + 1 < data.length; i += 2) { swapped[i] = data[i + 1]; swapped[i + 1] = data[i]; }
+          data = swapped;
+        }
+        return new TextDecoder("utf-16le").decode(data);
+      }
+      return new TextDecoder("utf-8").decode(bytes);
+    } catch (e) {
+      return "";
     }
-  }catch{}
-}
-/* Au retour au premier plan : si l'OS avait mis le lecteur en pause, on
-   reprend là où le morceau en était (le son reste géré par le garde). */
-function resumeAfterHide(){
-  if(!ready||!P||!Q[qi])return;
-  let st=-1;try{st=P.getPlayerState()}catch{}
-  if(userPaused)return;
-  if(st===1)return;
-  if(st===0){
-    /* Le morceau s'est terminé pendant la veille : on enchaîne, on ne rejoue pas. */
-    const d=guard.realDur||Q[qi].d||0,t=guard.lastGoodTime||0;
-    if(d>0&&t>=d-4){next(true);return}
   }
-  if(st===2||st===5||st===-1||st===0){
-    try{
-      const d=guard.realDur||Q[qi].d||0;
-      const t=guard.lastGoodTime||0;
-      if(d&&t>0&&t<d-2)P.seekTo(t,true);
-      P.playVideo();
-    }catch{}
+  function cleanText(s) {
+    return String(s || "").replace(/\u0000+$/g, "").replace(/\u0000/g, " ").trim();
   }
-}
-document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){
-    wasPlayingBeforeHide=!!(ready&&P&&(P.getPlayerState?.()===1));
-    /* Les wake locks sont libérés automatiquement quand la page est cachée ;
-       on garde l'intention pour les redemander au retour. */
-    wakeSentinel=null;
-    return;
+  function parseID3Header(buf) {
+    const b = new Uint8Array(buf);
+    if (b.length < 10 || b[0] !== 0x49 || b[1] !== 0x44 || b[2] !== 0x33) return null;
+    const ver = b[3];
+    if (ver < 3) return null; // ID3v2.2 non géré : on retombe sur le nom du fichier
+    const size = ((b[6] & 0x7f) << 21) | ((b[7] & 0x7f) << 14) | ((b[8] & 0x7f) << 7) | (b[9] & 0x7f);
+    return { b, ver, end: Math.min(10 + size, b.length) };
   }
-  if(wakeWanted)keepScreenAwake(true);
-  if(wasPlayingBeforeHide)resumeAfterHide();
-});
-/* Sécurité supplémentaire sur mobile : refuser la mise en veille pendant la
-   lecture (utile quand l'utilisateur pose le téléphone sans le verrouiller). */
-setInterval(()=>{
-  const playing=ready&&P&&P.getPlayerState?.()===1;
-  if(playing!==wakeWanted)keepScreenAwake(playing);
-},4000);
-/* Chien de garde d'arrière-plan : certains navigateurs Android mettent
-   l'iframe en pause au verrouillage ou au changement d'app. Tant que
-   l'utilisateur n'a pas mis en pause, on relance (le son reste piloté par le
-   garde anti-pub : aucune pub ne devient audible). */
-setInterval(()=>{
-  if(!document.hidden||!ready||!P||!Q[qi]||userPaused||guard.adActive)return;
-  let st=-1;try{st=P.getPlayerState()}catch{return}
-  if(st===1||st===3)return;
-  try{P.playVideo()}catch{}
-},1500);
+  function parseTags(file) {
+    return file.slice(0, 786432).arrayBuffer().then((buf) => {
+      const out = { title: "", artist: "", album: "", genre: "", cover: null };
+      const header = parseID3Header(buf);
+      if (!header) return out;
+      const { b, ver, end } = header;
+      let pos = 10;
+      while (pos + 10 <= end) {
+        const id = String.fromCharCode(b[pos], b[pos + 1], b[pos + 2], b[pos + 3]);
+        if (!/^[A-Z0-9]{4}$/.test(id)) break;
+        let fsize;
+        if (ver === 4) fsize = ((b[pos + 4] & 0x7f) << 21) | ((b[pos + 5] & 0x7f) << 14) | ((b[pos + 6] & 0x7f) << 7) | (b[pos + 7] & 0x7f);
+        else fsize = (b[pos + 4] << 24) | (b[pos + 5] << 16) | (b[pos + 6] << 8) | b[pos + 7];
+        pos += 10;
+        if (fsize <= 0 || pos + fsize > b.length) break;
+        const data = b.subarray(pos, pos + fsize);
+        if (id === "TIT2" || id === "TPE1" || id === "TALB" || id === "TCON") {
+          const value = cleanText(decodeBytes(data.subarray(1), data[0]));
+          if (id === "TIT2" && value) out.title = value;
+          else if (id === "TPE1" && value) out.artist = value;
+          else if (id === "TALB" && value) out.album = value;
+          else if (id === "TCON" && value) out.genre = value.replace(/^\((\d+)\)/, "");
+        } else if (id === "APIC" && !out.cover) {
+          const enc = data[0];
+          const mimeEnd = data.indexOf(0, 1);
+          if (mimeEnd > 0) {
+            let p = mimeEnd + 1; // saute le type d'image
+            p += 1;
+            if (enc === 1 || enc === 2) {
+              let i = p;
+              while (i + 1 < data.length && !(data[i] === 0 && data[i + 1] === 0)) i += 2;
+              p = i + 2;
+            } else {
+              const z = data.indexOf(0, p);
+              p = z >= 0 ? z + 1 : data.length;
+            }
+            let mime = "";
+            try { mime = Array.from(data.subarray(1, mimeEnd)).map((c) => String.fromCharCode(c)).join(""); } catch (e) { mime = ""; }
+            if (!/^image\//i.test(mime)) mime = "image/jpeg";
+            const img = data.subarray(p);
+            if (img.length > 500) out.cover = new Blob([img], { type: mime });
+          }
+        }
+        pos += fsize;
+      }
+      return out;
+    }).catch(() => ({ title: "", artist: "", album: "", genre: "", cover: null }));
+  }
 
-if('mediaSession' in navigator){const m=navigator.mediaSession;[['play',()=>{if(!ready)return;userPaused=false;if(!guard.adActive&&guard.verified&&!guard.muted)applyMute(false,true,performance.now(),false,true);P.playVideo()}],['pause',()=>{if(!ready)return;userPaused=true;P.pauseVideo()}],['nexttrack',()=>next()],['previoustrack',prev],['seekto',e=>{if(e.seekTime!=null)seekSec(e.seekTime)}]].forEach(([a,f])=>{try{m.setActionHandler(a,f)}catch{}})}
-new ResizeObserver(()=>document.documentElement.style.setProperty('--bh',$('#bar').offsetHeight+($('#tabs').offsetHeight||0)+12+'px')).observe($('#bar'));
+  function getDuration(file) {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const probe = new Audio();
+      let done = false;
+      const finish = (d) => {
+        if (done) return;
+        done = true;
+        probe.onloadedmetadata = null; probe.onerror = null;
+        probe.removeAttribute("src");
+        URL.revokeObjectURL(url);
+        resolve(d);
+      };
+      probe.preload = "metadata";
+      probe.onloadedmetadata = () => finish(isFinite(probe.duration) && probe.duration > 0 ? probe.duration : null);
+      probe.onerror = () => finish(null);
+      setTimeout(() => finish(null), 6000);
+      probe.src = url;
+    });
+  }
 
-/* ---------- composants ---------- */
-const row=(t,i,n,x)=>`<div class="row${Q[qi]?.id===t.id?' cur':''}" data-act="play" data-l="${n}" data-i="${i}"><img loading="lazy" src="${esc(t.th)}" alt=""><div class="m"><b>${esc(t.t)}</b><a data-act="art" data-n="${esc(t.a)}">${esc(t.a)}</a></div><span class="d">${t.d?fmt(t.d):''}</span><button data-act="fav" data-id="${t.id}" class="${isFav(t.id)?'on':''}" aria-label="Favori">${ic(isFav(t.id)?'hearton':'heart')}</button><button data-act="add" data-id="${t.id}" aria-label="Ajouter à une playlist">${ic('plus')}</button>${x?x(t):''}</div>`;
-const rows=(l,n,x)=>l.length?`<div class="list">${l.map((t,i)=>row(t,i,n,x)).join('')}</div>`:'';
-const grid=(l,n)=>l.length?`<div class="grid">${l.map((t,i)=>`<div class="card" data-act="play" data-l="${n}" data-i="${i}"><div class="img"><img loading="lazy" src="${esc(t.th)}" alt=""><i>${ic('play')}</i></div><b>${esc(t.t)}</b><small>${esc(t.a)}</small></div>`).join('')}</div>`:'';
-const pcards=(items,type)=>`<div class="grid">${items.map(i=>{const s=i.snippet,ch=type==='channel';return`<div class="card ${type}" data-act="${ch?'chan':'ypl'}" data-id="${ch?i.id.channelId:i.id.playlistId}" data-n="${esc(s.title)}"><div class="img"><img loading="lazy" src="${esc((s.thumbnails.high||s.thumbnails.medium).url)}" alt=""><i>${ic('play')}</i></div><b>${esc(s.title)}</b><small>${ch?'Artiste':esc(s.channelTitle)}</small></div>`}).join('')}</div>`;
-const empty=m=>`<p class="empty">${m}</p>`;
-const sec=(h,b)=>`<section><h2>${h}</h2>${b}</section>`;
-const searchChips=()=>S.searches.map(q=>`<button class="chip" data-act="art" data-n="${esc(q)}">${esc(q)}</button>`).join('');
-const artChips=()=>S.artists.map(a=>`<span class="chip"><a data-act="${a.id?'chan':'art'}" data-id="${a.id}" data-n="${esc(a.n)}">${esc(a.n)}</a><button data-act="artrm" data-n="${esc(a.n)}" aria-label="Retirer">${ic('close')}</button></span>`).join('');
-const side=()=>$('#sidepl').innerHTML=S.playlists.map(p=>`<a href="#/playlist/${p.id}">${esc(p.name)}</a>`).join('')||'<p class="empty" style="padding:8px 12px;font-size:13px">Aucune playlist</p>';
+  function fallbackFromName(fileName) {
+    const base = String(fileName || "").replace(/\.[^.]+$/, "").replace(/_/g, " ").trim();
+    const parts = base.split(/\s+-\s+/);
+    if (parts.length >= 2) return { artist: parts[0].trim(), title: parts.slice(1).join(" - ").trim() };
+    return { artist: "Artiste inconnu", title: base || "Titre sans nom" };
+  }
 
-/* ---------- vues ---------- */
-let rt=0,st='video',cq='';
-async function home(r){
-  $('#view').innerHTML=`<h1>${new Date().getHours()<18?'Bonjour':'Bonsoir'}</h1>`
-  +sec('Écoutés récemment',grid(reg('rec',S.recents.slice(0,12)),'rec')||empty('Tes écoutes apparaîtront ici.'))
-  +`<div id="pop">${sec('Titres populaires',empty('Chargement…'))}</div><div id="rpl">${sec('Playlists recommandées',empty('Chargement…'))}</div>`
-  +sec('Derniers artistes recherchés',searchChips()||empty('Fais une recherche pour la retrouver ici.'))
-  +sec('Favoris',grid(reg('fav',S.favs.slice(0,12)),'fav')||empty('Ajoute un titre aux favoris avec l’icône cœur.'));
-  const [a,b]=await Promise.allSettled([
-    cached('pop',async()=>(await api('videos',{part:'snippet,contentDetails,status',chart:'mostPopular',videoCategoryId:'10',regionCode:'FR',maxResults:20})).items.filter(v=>v.status?.embeddable).map(mapV)),
-    cached('rpl',()=>searchOther('top hits playlist','playlist'))]);
-  if(r!==rt)return;
-  $('#pop').innerHTML=sec('Titres populaires',a.status==='fulfilled'?grid(reg('pop',a.value.slice(0,12)),'pop'):`<p class="empty err">${esc(a.reason.message)}</p>`);
-  $('#rpl').innerHTML=sec('Playlists recommandées',b.status==='fulfilled'?pcards(b.value,'playlist'):`<p class="empty err">${esc(b.reason.message)}</p>`);
-}
-async function vSearch(t,q,r){
-  const v=$('#view');st=t;cq=q;$('#q').value=q;
-  const tabs=`<div class="tabs">${[['video','Titres'],['playlist','Albums'],['channel','Artistes']].map(([k,n])=>`<button class="chip${k===t?' on':''}" data-act="stype" data-t="${k}">${n}</button>`).join('')}</div>`;
-  if(!q){v.innerHTML=`<h1>Recherche</h1>${tabs}`+sec('Dernières recherches',searchChips()||empty('Tape un titre, un artiste ou un album.'));return}
-  v.innerHTML=`<h1>${esc(q)}</h1>${tabs}${empty('Recherche…')}`;
-  S.searches=[q,...S.searches.filter(x=>x!==q)].slice(0,12);save();
-  const res=t==='video'?reg('s',await searchTracks(q)):await searchOther(t==='playlist'?q+' album':q,t);
-  if(r!==rt)return;
-  v.innerHTML=`<h1>${esc(q)}</h1>${tabs}`+(t==='video'?`<div class="acts"><button class="ghost" data-act="artfav" data-n="${esc(q)}">${ic('star')} Ajouter aux artistes préférés</button></div>`:'')
-    +(res.length?(t==='video'?rows(res,'s'):pcards(res,t)):empty('Aucun résultat.'));
-}
-async function chView(id,n,r){
-  const v=$('#view');v.innerHTML=`<h1>${esc(n)}</h1>${empty('Chargement…')}`;
-  const l=reg('ch',await chanTop(id));if(r!==rt)return;
-  v.innerHTML=`<h1>${esc(n)}</h1><div class="acts"><button class="pill" data-act="play" data-l="ch" data-i="0">${ic('play')} Lire</button><button class="ghost" data-act="artfav" data-n="${esc(n)}" data-id="${id}">${ic('star')} Artiste préféré</button></div>`+(rows(l,'ch')||empty('Aucun titre lisible.'));
-}
-function lib(){
-  reg('lf',S.favs);reg('lh',S.recents);
-  $('#view').innerHTML='<h1>Bibliothèque</h1>'
-  +sec(`Mes playlists <button class="ghost" data-act="pnew">${ic('plus')} Nouvelle</button>`,S.playlists.length?`<div class="grid">${S.playlists.map(p=>`<a class="card" href="#/playlist/${p.id}"><div class="img">${p.tracks[0]?`<img loading="lazy" src="${esc(p.tracks[0].th)}" alt="">`:''}</div><b>${esc(p.name)}</b><small>${p.tracks.length} titre(s)</small></a>`).join('')}</div>`:empty('Crée ta première playlist avec « Nouvelle ».'))
-  +sec('Mes favoris',rows(S.favs,'lf')||empty('Aucun favori.'))
-  +sec('Mes artistes préférés',artChips()||empty('Ajoute un artiste depuis une recherche.'))
-  +sec('Historique d’écoute <button class="ghost" data-act="hclear">Vider</button>',rows(S.recents,'lh')||empty('Historique vide.'));
-}
-function plView(id){
-  const p=S.playlists.find(x=>x.id===id);if(!p){location.hash='#/library';return}
-  reg('pl',p.tracks);
-  $('#view').innerHTML=`<h1>${esc(p.name)}</h1><p class="empty">${p.tracks.length} titre(s)</p><div class="acts"><button class="pill" data-act="play" data-l="pl" data-i="0">${ic('play')} Lire</button><button class="ghost" data-act="prename" data-p="${id}">${ic('edit')} Renommer</button><button class="ghost" data-act="pdel" data-p="${id}">${ic('trash')} Supprimer</button></div>`
-  +(rows(p.tracks,'pl',t=>`<button data-act="rm" data-p="${id}" data-id="${t.id}" aria-label="Retirer">${ic('close')}</button>`)||empty('Playlist vide : utilise le bouton + sur un titre.'));
-}
-async function route(){
-  const r=++rt,p=location.hash.slice(2).split('/').map(decodeURIComponent),k=p[0]||'home';
-  document.querySelectorAll('[data-r]').forEach(a=>a.classList.toggle('on',a.dataset.r===(k==='playlist'||k==='channel'?'library':k)));
-  side();$('#main').scrollTo(0,0);
-  try{
-    if(k==='home')await home(r);else if(k==='search')await vSearch(p[1]||'video',p[2]||'',r);
-    else if(k==='library')lib();else if(k==='playlist')plView(p[1]);else if(k==='channel')await chView(p[1],p[2]||'',r);
-  }catch(e){if(r===rt)$('#view').innerHTML=`<p class="empty err">${esc(e.message)}</p>`}
-}
-const go=h=>location.hash===h?route():location.hash=h;
-window.addEventListener('hashchange',route);
-$('#sf').onsubmit=e=>{e.preventDefault();const q=$('#q').value.trim();if(q)go(`#/search/${st}/${encodeURIComponent(q)}`)};
+  /* ---------- Ajout de fichiers ---------- */
+  const fileInput = $("#file-input");
+  let adding = false;
 
-/* ---------- actions ---------- */
-const tog=t=>{S.favs=isFav(t.id)?S.favs.filter(x=>x.id!==t.id):[t,...S.favs];save()};
-const dlg=$('#dlg');dlg.onclick=e=>e.target===dlg&&dlg.close();
-function openAdd(id){
-  dlg.innerHTML=`<h3>Ajouter à une playlist</h3>${S.playlists.map(p=>`<button data-act="addto" data-p="${p.id}" data-id="${id}">${esc(p.name)}</button>`).join('')}<button class="pill" data-act="pnew" data-id="${id}">${ic('plus')} Nouvelle playlist</button><button class="ghost" data-act="close">Fermer</button>`;
-  dlg.showModal()}
-document.addEventListener('click',async e=>{
-  const b=e.target.closest('[data-act]');if(!b)return;const d=b.dataset,pl=()=>S.playlists.find(p=>p.id===d.p);
-  try{switch(d.act){
-    case'play':return playList(lists[d.l]||[],+d.i);
-    case'fav':{tog(T[d.id]);const on=isFav(d.id);b.innerHTML=ic(on?'hearton':'heart');b.classList.toggle('on',on);return favnow()}
-    case'fav-now':if(Q[qi]){tog(Q[qi]);favnow()}return;
-    case'add':return openAdd(d.id);
-    case'close':return dlg.close();
-    case'addto':{const p=pl();if(!p.tracks.some(t=>t.id===d.id))p.tracks.push(T[d.id]);save();dlg.close();return toast('Ajouté à « '+p.name+' »')}
-    case'pnew':{const n=prompt('Nom de la playlist');if(!n?.trim())return;const p={id:'p'+Date.now().toString(36),name:n.trim().slice(0,60),tracks:[]};if(d.id&&T[d.id])p.tracks.push(T[d.id]);S.playlists.push(p);save();if(dlg.open)dlg.close();toast('Playlist créée');return route()}
-    case'prename':{const p=pl(),n=prompt('Nouveau nom',p.name);if(!n?.trim())return;p.name=n.trim().slice(0,60);save();return route()}
-    case'pdel':if(confirm('Supprimer cette playlist ?')){S.playlists=S.playlists.filter(p=>p.id!==d.p);save();location.hash='#/library'}return;
-    case'rm':{const p=pl();p.tracks=p.tracks.filter(t=>t.id!==d.id);save();return route()}
-    case'art':return go('#/search/video/'+encodeURIComponent(d.n));
-    case'chan':return go(`#/channel/${d.id}/${encodeURIComponent(d.n)}`);
-    case'artfav':if(!S.artists.some(a=>a.n===d.n))S.artists.push({n:d.n,id:d.id||''});save();return toast('Artiste ajouté');
-    case'artrm':S.artists=S.artists.filter(a=>a.n!==d.n);save();return route();
-    case'hclear':if(confirm('Vider l’historique ?')){S.recents=[];save();route()}return;
-    case'stype':return cq?go(`#/search/${d.t}/${encodeURIComponent(cq)}`):(st=d.t,vSearch(st,'',rt));
-    case'ypl':toast('Chargement…');return playList(await plItems(d.id),0);
-  }}catch(err){toast(err.message)}
-});
-if(!FIREBASE.apiKey)route();
+  async function addFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length || adding) return;
+    adding = true;
+    let added = 0, skipped = 0;
+    const beforeIds = new Set(tracks.map((t) => t.id));
+    for (const file of files) {
+      try {
+        if (!file || !file.size) throw new Error("vide");
+        const duration = await getDuration(file);
+        if (duration === null) throw new Error("format");
+        const tags = await parseTags(file);
+        const fallback = fallbackFromName(file.name);
+        const rec = {
+          id: uid(),
+          title: tags.title || fallback.title,
+          artist: tags.artist || fallback.artist,
+          album: tags.album || "",
+          genre: tags.genre || "",
+          cover: tags.cover || null,
+          file,
+          duration,
+          addedAt: Date.now(),
+        };
+        try { await dbPut(rec); } catch (e) { /* stockage indisponible : le titre reste pour la session */ }
+        rec.addedAt = Date.now();
+        tracks.unshift(rec);
+        added++;
+        await new Promise((r) => setTimeout(r, 0));
+      } catch (e) {
+        skipped++;
+      }
+    }
+    adding = false;
+    if (fileInput) fileInput.value = "";
+    tracks.sort((a, b) => b.addedAt - a.addedAt);
+    void beforeIds;
+    renderAll();
+    if (added && skipped) toast(added + (added > 1 ? " titres ajoutés" : " titre ajouté") + ", " + skipped + " fichier(s) ignoré(s)");
+    else if (added) toast(added > 1 ? added + " titres ajoutés" : "Titre ajouté");
+    else if (skipped) toast("Format audio non pris en charge", true);
+  }
+
+  if (fileInput) {
+    fileInput.addEventListener("change", (e) => addFiles(e.target.files));
+  }
+  const folderInput = $("#folder-input");
+  const AUDIO_EXT = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|weba|webm)$/i;
+
+  if (folderInput) {
+    folderInput.addEventListener("change", (e) => {
+      const files = Array.from(e.target.files || []).filter(
+        (f) => (f.type && f.type.startsWith("audio/")) || AUDIO_EXT.test(f.name)
+      );
+      folderInput.value = "";
+      if (!files.length) {
+        toast("Aucun fichier audio dans ce dossier", true);
+        return;
+      }
+      addFiles(files);
+    });
+  }
+
+  document.addEventListener("click", (e) => {
+    const addBtn = e.target.closest("[data-add-music]");
+    if (addBtn && fileInput) fileInput.click();
+    const folderBtn = e.target.closest("[data-add-folder]");
+    if (folderBtn && folderInput) folderInput.click();
+  });
+
+  /* ---------- Rendu : éléments communs ---------- */
+  function coverInner(t) {
+    const url = coverUrl(t);
+    if (url) return '<img src="' + url + '" alt="" loading="lazy">';
+    return '<span class="cover-ph" style="--h:' + hueFor(t.title + t.artist) + '">' + ICON_NOTE + "</span>";
+  }
+
+  function trackRowHTML(t, listKey, removable) {
+    const artistLine = esc(t.artist) + (t.duration ? " · " + fmtTime(t.duration) : "");
+    return (
+      '<li class="track-row" data-id="' + t.id + '">' +
+        '<button class="track-main btn-ripple" type="button" data-play-id="' + t.id + '" data-list="' + listKey + '" aria-label="Lire ' + esc(t.title) + ' par ' + esc(t.artist) + '">' +
+          '<span class="track-thumb">' + coverInner(t) + "</span>" +
+          '<span class="track-info">' +
+            '<span class="track-title">' + esc(t.title) + "</span>" +
+            '<span class="track-artist">' + artistLine + "</span>" +
+          "</span>" +
+        "</button>" +
+        '<button class="track-play play-btn btn-ripple" type="button" data-play-id="' + t.id + '" data-list="' + listKey + '" data-title="' + esc(t.title) + '" aria-label="Lire ' + esc(t.title) + '">' + ICON_PLAY + "</button>" +
+        (removable
+          ? '<button class="track-remove btn-ripple" type="button" data-remove-id="' + t.id + '" aria-label="Retirer ' + esc(t.title) + ' de la bibliothèque">' + ICON_TRASH + "</button>"
+          : "") +
+      "</li>"
+    );
+  }
+
+  function cardHTML(t) {
+    return (
+      '<article class="card">' +
+        '<div class="cover">' + coverInner(t) +
+          '<button class="play play-btn btn-ripple" type="button" data-play-id="' + t.id + '" data-list="home-cards" data-title="' + esc(t.title) + '" aria-label="Lire ' + esc(t.title) + '">' + ICON_PLAY + "</button>" +
+        "</div>" +
+        "<h3>" + esc(t.title) + "</h3>" +
+        "<p>" + esc(t.artist) + "</p>" +
+      "</article>"
+    );
+  }
+
+  function artistsList() {
+    const map = new Map();
+    tracks.forEach((t) => { const a = t.artist || "Artiste inconnu"; map.set(a, (map.get(a) || 0) + 1); });
+    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0], "fr"));
+  }
+  function genresList() {
+    const map = new Map();
+    tracks.forEach((t) => {
+      const g = String(t.genre || "").trim();
+      if (!g || /^\d+$/.test(g)) return;
+      map.set(g, (map.get(g) || 0) + 1);
+    });
+    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0], "fr"));
+  }
+
+  function renderPills(container, entries, type) {
+    if (!container) return;
+    container.innerHTML = "";
+    const icon = type === "artist" ? ICON_PERSON : ICON_GRID;
+    entries.forEach(([name, count], i) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tag btn-ripple";
+      btn.style.animationDelay = Math.min(i * 35, 210) + "ms";
+      btn.innerHTML = icon;
+      btn.appendChild(document.createTextNode(name + " (" + count + ")"));
+      btn.setAttribute("aria-label", (type === "artist" ? "Voir les titres de " : "Voir les titres du genre ") + name);
+      btn.addEventListener("click", () => openLibraryFilter(type, name));
+      container.appendChild(btn);
+    });
+  }
+
+  /* ---------- Rendu : Accueil ---------- */
+  const homeSections = $("#home-sections");
+  const homeEmpty = $("#home-empty");
+  const homeCards = $("#home-cards");
+  const homeForTitle = $("#home-for-title");
+  const homeSeeAll = $("#home-see-all");
+  const homeRecentsEmpty = $("#home-recents-empty");
+  const homeRecentsEl = $("#home-recents");
+  const genresEmpty = $("#genres-empty");
+  const genresListEl = $("#genres-list");
+
+  function renderHomeCards() {
+    if (tracks.length) {
+      const shown = tracks.slice(0, 6);
+      if (homeEmpty) homeEmpty.hidden = true;
+      if (homeCards) {
+        homeCards.hidden = false;
+        lists["home-cards"] = shown.map((t) => t.id);
+        homeCards.innerHTML = shown.map(cardHTML).join("");
+      }
+      if (homeForTitle) homeForTitle.textContent = "Derniers ajouts";
+      if (homeSeeAll) homeSeeAll.hidden = false;
+      if (homeSections) homeSections.classList.add("stacked");
+    } else {
+      if (homeEmpty) homeEmpty.hidden = false;
+      if (homeCards) { homeCards.hidden = true; homeCards.innerHTML = ""; }
+      delete lists["home-cards"];
+      if (homeForTitle) homeForTitle.textContent = "Pour toi";
+      if (homeSeeAll) homeSeeAll.hidden = true;
+      if (homeSections) homeSections.classList.remove("stacked");
+    }
+  }
+
+  function renderHomeRecents() {
+    const list = recents.map((id) => tracks.find((t) => t.id === id)).filter(Boolean);
+    if (!homeRecentsEl) return;
+    if (!list.length) {
+      if (homeRecentsEmpty) homeRecentsEmpty.hidden = false;
+      homeRecentsEl.hidden = true;
+      homeRecentsEl.innerHTML = "";
+      delete lists["home-recents"];
+      return;
+    }
+    if (homeRecentsEmpty) homeRecentsEmpty.hidden = true;
+    homeRecentsEl.hidden = false;
+    lists["home-recents"] = list.map((t) => t.id);
+    homeRecentsEl.innerHTML = list.map((t) => trackRowHTML(t, "home-recents", false)).join("");
+  }
+
+  function renderGenres() {
+    if (!genresListEl) return;
+    const entries = genresList();
+    if (entries.length) {
+      if (genresEmpty) genresEmpty.hidden = true;
+      genresListEl.hidden = false;
+      renderPills(genresListEl, entries, "genre");
+    } else {
+      if (genresEmpty) genresEmpty.hidden = false;
+      genresListEl.hidden = true;
+      genresListEl.innerHTML = "";
+    }
+  }
+
+  /* ---------- Rendu : Bibliothèque ---------- */
+  let libFilter = null; // { type: 'artist'|'genre', value }
+  const libraryEmpty = $("#library-empty");
+  const libraryList = $("#library-list");
+  const libraryFilterBar = $("#library-filter");
+  const libraryFilterLabel = $("#library-filter-label");
+  const libraryFilterClear = $("#library-filter-clear");
+  const artistsEmpty = $("#artists-empty");
+  const artistsListEl = $("#artists-list");
+
+  function renderLibrary() {
+    let visible = tracks;
+    if (libFilter) {
+      if (libFilter.type === "artist") visible = tracks.filter((t) => (t.artist || "Artiste inconnu") === libFilter.value);
+      else visible = tracks.filter((t) => String(t.genre || "").trim() === libFilter.value);
+    }
+    if (libraryFilterBar) {
+      libraryFilterBar.hidden = !libFilter;
+      if (libFilter && libraryFilterLabel) {
+        libraryFilterLabel.textContent = (libFilter.type === "artist" ? "Artiste : " : "Genre : ") + libFilter.value;
+      }
+    }
+    if (libraryList) {
+      if (visible.length) {
+        if (libraryEmpty) libraryEmpty.hidden = true;
+        libraryList.hidden = false;
+        lists["library"] = visible.map((t) => t.id);
+        libraryList.innerHTML = visible.map((t) => trackRowHTML(t, "library", true)).join("");
+      } else {
+        if (libraryEmpty) libraryEmpty.hidden = false;
+        libraryList.hidden = true;
+        libraryList.innerHTML = "";
+        delete lists["library"];
+      }
+    }
+    if (artistsListEl) {
+      const entries = artistsList();
+      if (entries.length) {
+        if (artistsEmpty) artistsEmpty.hidden = true;
+        artistsListEl.hidden = false;
+        renderPills(artistsListEl, entries, "artist");
+      } else {
+        if (artistsEmpty) artistsEmpty.hidden = false;
+        artistsListEl.hidden = true;
+        artistsListEl.innerHTML = "";
+      }
+    }
+  }
+
+  function openLibraryFilter(type, value) {
+    libFilter = { type, value };
+    const nav = $('.chips[data-target="library-panels"]');
+    if (nav) activateChip(nav, "titres");
+    renderLibrary();
+    navigate("bibliotheque");
+    updatePlayButtons();
+  }
+
+  if (libraryFilterClear) {
+    libraryFilterClear.addEventListener("click", () => {
+      libFilter = null;
+      renderLibrary();
+      updatePlayButtons();
+    });
+  }
+
+  /* ---------- Rendu : Recherche ---------- */
+  const searchForm = $("#search-form");
+  const searchInput = $("#search-input");
+  const homeForm = $("#home-search-form");
+  const homeInput = $("#home-search-input");
+  const idleEl = $("#search-idle");
+  const resultsEl = $("#search-results");
+  const emptyEl = $("#search-empty");
+  const resultTitle = $("#search-empty-title");
+  const resultDesc = $("#search-empty-desc");
+  const historyEl = $("#search-history");
+  const historyEmptyEl = $("#search-history-empty");
+  const clearBtn = $("#clear-history");
+  let lastSavedQuery = "";
+
+  function renderSearch() {
+    if (!searchInput) return;
+    const q = searchInput.value.trim();
+    if (!q) {
+      if (idleEl) idleEl.hidden = false;
+      if (resultsEl) { resultsEl.hidden = true; resultsEl.innerHTML = ""; }
+      if (emptyEl) emptyEl.hidden = true;
+      delete lists["search"];
+      return;
+    }
+    const ql = q.toLowerCase();
+    const res = tracks.filter((t) =>
+      (t.title + " " + t.artist + " " + (t.album || "") + " " + (t.genre || "")).toLowerCase().includes(ql)
+    );
+    if (idleEl) idleEl.hidden = true;
+    if (res.length) {
+      if (resultsEl) {
+        resultsEl.hidden = false;
+        lists["search"] = res.map((t) => t.id);
+        resultsEl.innerHTML = res.map((t) => trackRowHTML(t, "search", false)).join("");
+      }
+      if (emptyEl) emptyEl.hidden = true;
+      updatePlayButtons();
+    } else {
+      if (resultsEl) { resultsEl.hidden = true; resultsEl.innerHTML = ""; }
+      delete lists["search"];
+      if (emptyEl) emptyEl.hidden = false;
+      if (resultTitle) resultTitle.textContent = "Aucun résultat pour « " + q + " »";
+      if (resultDesc) {
+        resultDesc.textContent = tracks.length
+          ? "Aucun titre de votre bibliothèque ne correspond à cette recherche."
+          : "Votre bibliothèque est vide. Ajoutez des fichiers audio pour lancer une recherche.";
+      }
+      if (emptyEl && !reducedMotion.matches) {
+        emptyEl.classList.remove("pop");
+        void emptyEl.offsetWidth;
+        emptyEl.classList.add("pop");
+      }
+    }
+  }
+
+  /* ---------- Historique de recherche (local) ---------- */
+  let history = [];
+  try {
+    const saved = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+    if (Array.isArray(saved)) history = saved.filter((q) => typeof q === "string" && q.trim()).slice(0, 8);
+  } catch (e) { history = []; }
+
+  function saveHistory() {
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history)); } catch (e) { /* mémoire seule */ }
+  }
+  function renderHistory() {
+    if (!historyEl) return;
+    historyEl.innerHTML = "";
+    history.forEach((q, i) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tag btn-ripple";
+      btn.style.animationDelay = Math.min(i * 35, 210) + "ms";
+      btn.innerHTML = ICON_CLOCK;
+      btn.appendChild(document.createTextNode(q));
+      btn.setAttribute("aria-label", "Relancer la recherche " + q);
+      btn.addEventListener("click", () => {
+        if (!searchInput) return;
+        searchInput.value = q;
+        searchInput.focus();
+        renderSearch();
+      });
+      historyEl.appendChild(btn);
+    });
+    const has = history.length > 0;
+    if (historyEmptyEl) historyEmptyEl.hidden = has;
+    if (clearBtn) clearBtn.hidden = !has;
+  }
+  function addHistory(q) {
+    history = [q, ...history.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 8);
+    saveHistory();
+    renderHistory();
+  }
+
+  if (searchForm) {
+    searchForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const q = searchInput.value.trim();
+      if (!q) {
+        searchForm.classList.remove("shake");
+        void searchForm.offsetWidth;
+        searchForm.classList.add("shake");
+        searchInput.focus();
+        return;
+      }
+      addHistory(q);
+      renderSearch();
+    });
+    searchInput.addEventListener("input", () => {
+      renderSearch();
+      if (idleEl) {
+        idleEl.classList.remove("pop");
+        void idleEl.offsetWidth;
+        idleEl.classList.add("pop");
+      }
+    });
+  }
+  if (homeForm) {
+    homeForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const q = homeInput.value.trim();
+      navigate("recherche");
+      if (searchInput) searchInput.value = q;
+      if (q) addHistory(q);
+      renderSearch();
+      setTimeout(() => {
+        if (searchInput) { searchInput.focus({ preventScroll: true }); searchInput.select(); }
+      }, 140);
+    });
+  }
+  if (clearBtn) {
+    clearBtn.addEventListener("click", () => {
+      history = [];
+      saveHistory();
+      renderHistory();
+      lastSavedQuery = "";
+      toast("Recherches effacées");
+    });
+  }
+  renderHistory();
+  void lastSavedQuery;
+
+  /* =====================================================================
+     LECTEUR AUDIO RÉEL
+     ===================================================================== */
+  const audio = new Audio();
+  audio.preload = "metadata";
+  let currentId = null;
+  let queue = [];
+  let queueIndex = -1;
+  let seeking = false;
+
+  const miniPlayer = $("#mini-player");
+  const mpThumb = $("#mp-thumb");
+  const mpTitle = $("#mp-title");
+  const mpArtist = $("#mp-artist");
+  const mpToggle = $("#mp-toggle");
+  const mpPrev = $("#mp-prev");
+  const mpNext = $("#mp-next");
+  const mpClose = $("#mp-close");
+  const mpProgress = $("#mp-progress");
+  const mpFill = $("#mp-progress-fill");
+
+  /* ---------- Écoutes récentes (local) ---------- */
+  let recents = [];
+  try {
+    const saved = JSON.parse(localStorage.getItem(RECENTS_KEY) || "[]");
+    if (Array.isArray(saved)) recents = saved.filter((x) => typeof x === "string").slice(0, 10);
+  } catch (e) { recents = []; }
+  function saveRecents() {
+    try { localStorage.setItem(RECENTS_KEY, JSON.stringify(recents)); } catch (e) { /* mémoire seule */ }
+  }
+  function addRecent(id) {
+    recents = [id, ...recents.filter((x) => x !== id)].slice(0, 10);
+    saveRecents();
+    renderHomeRecents();
+    updatePlayButtons();
+  }
+
+  function currentTrack() {
+    return currentId ? tracks.find((t) => t.id === currentId) || null : null;
+  }
+
+  function updatePlayButtons() {
+    const playing = currentId && !audio.paused;
+    $$(".play-btn[data-play-id]").forEach((btn) => {
+      const id = btn.dataset.playId;
+      const on = id === currentId && playing;
+      btn.innerHTML = on ? ICON_PAUSE : ICON_PLAY;
+      const title = btn.dataset.title || "";
+      btn.setAttribute("aria-label", (on ? "Mettre en pause " : "Lire ") + title);
+    });
+    $$(".track-row").forEach((row) => {
+      const id = row.dataset.id;
+      row.classList.toggle("is-current", id === currentId);
+      row.classList.toggle("is-playing", id === currentId && playing);
+    });
+  }
+
+  function updateProgress() {
+    const d = audio.duration;
+    const pct = currentId && isFinite(d) && d > 0 ? Math.min(100, Math.max(0, (audio.currentTime / d) * 100)) : 0;
+    if (mpFill) mpFill.style.width = pct + "%";
+    if (mpProgress && currentId) {
+      mpProgress.setAttribute("aria-valuetext", fmtTime(audio.currentTime) + " sur " + fmtTime(isFinite(d) ? d : 0));
+    }
+  }
+
+  function updateMiniPlayer() {
+    const t = currentTrack();
+    if (!miniPlayer) return;
+    if (!t) {
+      miniPlayer.classList.remove("show");
+      document.body.classList.remove("has-player");
+      setTimeout(() => {
+        if (currentId) return;
+        miniPlayer.hidden = true;
+        document.body.classList.remove("has-player");
+      }, 280);
+      return;
+    }
+    if (mpThumb) mpThumb.innerHTML = coverInner(t);
+    if (mpTitle) mpTitle.textContent = t.title;
+    if (mpArtist) mpArtist.textContent = t.artist;
+    const playing = !audio.paused;
+    if (mpToggle) {
+      mpToggle.classList.toggle("is-paused", !playing);
+      mpToggle.setAttribute("aria-label", playing ? "Mettre en pause" : "Lire");
+    }
+    if (miniPlayer.hidden) {
+      miniPlayer.hidden = false;
+      requestAnimationFrame(() => {
+        if (currentId) {
+          miniPlayer.classList.add("show");
+          document.body.classList.add("has-player");
+        }
+      });
+    } else {
+      miniPlayer.classList.add("show");
+      document.body.classList.add("has-player");
+    }
+    updateProgress();
+    if ("mediaSession" in navigator) {
+      try {
+        const cover = coverUrl(t);
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: t.title,
+          artist: t.artist,
+          album: t.album || "",
+          artwork: cover ? [{ src: cover }] : [],
+        });
+      } catch (e) { /* non supporté */ }
+    }
+  }
+
+  function playTrack(id) {
+    const track = tracks.find((t) => t.id === id);
+    if (!track) return;
+    if (id !== currentId) {
+      currentId = id;
+      try {
+        audio.src = audioUrl(track);
+        audio.currentTime = 0;
+      } catch (e) {
+        toast("Impossible de lire ce fichier", true);
+        stopPlayback();
+        return;
+      }
+    }
+    const p = audio.play();
+    if (p && typeof p.catch === "function") {
+      p.catch(() => {
+        toast("Impossible de lire ce fichier", true);
+        if (currentId === id) stopPlayback();
+      });
+    }
+    addRecent(id);
+    updateMiniPlayer();
+    updatePlayButtons();
+  }
+
+  function togglePlay() {
+    if (!currentId) return;
+    if (audio.paused) {
+      const p = audio.play();
+      if (p && typeof p.catch === "function") p.catch(() => toast("Impossible de lire ce fichier", true));
+    } else {
+      audio.pause();
+    }
+  }
+
+  function ensureQueue(id, listKey) {
+    const src = listKey && Array.isArray(lists[listKey]) ? lists[listKey] : tracks.map((t) => t.id);
+    queue = src.filter((x) => tracks.some((t) => t.id === x));
+    if (!queue.includes(id)) queue = [id, ...queue];
+    queueIndex = queue.indexOf(id);
+  }
+
+  function handlePlayClick(id, listKey) {
+    if (id === currentId) {
+      togglePlay();
+      return;
+    }
+    ensureQueue(id, listKey);
+    playTrack(id);
+  }
+
+  function playOffset(delta) {
+    if (!tracks.length) return;
+    if (!queue.length || !queue.includes(currentId)) {
+      queue = tracks.map((t) => t.id);
+      queueIndex = currentId ? queue.indexOf(currentId) : -1;
+    }
+    if (queueIndex < 0) queueIndex = 0;
+    queueIndex = (queueIndex + delta + queue.length) % queue.length;
+    playTrack(queue[queueIndex]);
+  }
+
+  function stopPlayback() {
+    audio.pause();
+    try { audio.removeAttribute("src"); audio.load(); } catch (e) { /* ignore */ }
+    currentId = null;
+    queue = [];
+    queueIndex = -1;
+    if (mpFill) mpFill.style.width = "0%";
+    updateMiniPlayer();
+    updatePlayButtons();
+  }
+
+  audio.addEventListener("play", () => { updateMiniPlayer(); updatePlayButtons(); });
+  audio.addEventListener("pause", () => { updateMiniPlayer(); updatePlayButtons(); });
+  audio.addEventListener("playing", () => {
+    // une écoute réelle a démarré : on la garde en tête des écoutes récentes
+    if (currentId) addRecent(currentId);
+    updateMiniPlayer();
+    updatePlayButtons();
+  });
+  audio.addEventListener("timeupdate", updateProgress);
+  audio.addEventListener("loadedmetadata", updateProgress);
+  audio.addEventListener("ended", () => playOffset(1));
+  audio.addEventListener("error", () => {
+    if (currentId) {
+      toast("Impossible de lire ce fichier", true);
+      stopPlayback();
+    }
+  });
+
+  if (mpToggle) mpToggle.addEventListener("click", togglePlay);
+  if (mpPrev) mpPrev.addEventListener("click", () => playOffset(-1));
+  if (mpNext) mpNext.addEventListener("click", () => playOffset(1));
+  if (mpClose) mpClose.addEventListener("click", stopPlayback);
+
+  /* ---------- Barre de progression : clic, glisser, clavier ---------- */
+  function seekFromPointer(e) {
+    const d = audio.duration;
+    if (!currentId || !isFinite(d) || d <= 0 || !mpProgress) return;
+    const rect = mpProgress.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    audio.currentTime = ratio * d;
+    if (mpFill) mpFill.style.width = ratio * 100 + "%";
+  }
+  if (mpProgress) {
+    mpProgress.addEventListener("pointerdown", (e) => {
+      if (!currentId) return;
+      seeking = true;
+      try { mpProgress.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      seekFromPointer(e);
+      e.preventDefault();
+    });
+    mpProgress.addEventListener("pointermove", (e) => { if (seeking) seekFromPointer(e); });
+    const endSeek = () => { seeking = false; };
+    mpProgress.addEventListener("pointerup", endSeek);
+    mpProgress.addEventListener("pointercancel", endSeek);
+    mpProgress.addEventListener("keydown", (e) => {
+      if (!currentId || !isFinite(audio.duration)) return;
+      if (e.key === "ArrowRight") { audio.currentTime = Math.min(audio.duration, audio.currentTime + 5); e.preventDefault(); }
+      else if (e.key === "ArrowLeft") { audio.currentTime = Math.max(0, audio.currentTime - 5); e.preventDefault(); }
+    });
+  }
+
+  if ("mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.setActionHandler("play", () => { if (currentId) togglePlay(); });
+      navigator.mediaSession.setActionHandler("pause", togglePlay);
+      navigator.mediaSession.setActionHandler("previoustrack", () => playOffset(-1));
+      navigator.mediaSession.setActionHandler("nexttrack", () => playOffset(1));
+    } catch (e) { /* actions non supportées */ }
+  }
+
+  /* ---------- Suppression d'un titre ---------- */
+  async function removeTrack(id) {
+    const t = tracks.find((x) => x.id === id);
+    if (!t) return;
+    if (id === currentId) stopPlayback();
+    tracks = tracks.filter((x) => x.id !== id);
+    recents = recents.filter((x) => x !== id);
+    saveRecents();
+    if (queue) queue = queue.filter((x) => x !== id);
+    if (libFilter && libFilter.type === "artist" && !tracks.some((x) => (x.artist || "Artiste inconnu") === libFilter.value)) libFilter = null;
+    if (libFilter && libFilter.type === "genre" && !tracks.some((x) => String(x.genre || "").trim() === libFilter.value)) libFilter = null;
+    if (t.catalog) {
+      catalogHidden.add(id);
+      saveCatalogHidden();
+    } else {
+      revokeUrls(id);
+      try { await dbDelete(id); } catch (e) { /* stockage indisponible */ }
+    }
+    renderAll();
+    toast("Titre retiré");
+  }
+
+  /* ---------- Clics délégués : lecture, retrait ---------- */
+  document.addEventListener("click", (e) => {
+    const playEl = e.target.closest("[data-play-id]");
+    if (playEl) {
+      handlePlayClick(playEl.dataset.playId, playEl.dataset.list || "");
+      return;
+    }
+    const removeEl = e.target.closest("[data-remove-id]");
+    if (removeEl) removeTrack(removeEl.dataset.removeId);
+  });
+
+  /* ---------- Rendu global ---------- */
+  function renderAll() {
+    renderHomeCards();
+    renderHomeRecents();
+    renderGenres();
+    renderLibrary();
+    renderSearch();
+    updatePlayButtons();
+    updateMiniPlayer();
+  }
+
+  /* ---------- PANNEAUX : notifications et compte ---------- */
+  const backdrop = $("#panel-backdrop");
+  const panels = {
+    notifications: $("#panel-notifications"),
+    account: $("#panel-account"),
+  };
+  const triggers = {
+    notifications: $("#btn-notifications"),
+    account: $("#btn-account"),
+  };
+  let openKey = null;
+  let lastTrigger = null;
+  let closeTimer = null;
+
+  function hardClose() {
+    if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+    Object.keys(panels).forEach((key) => {
+      if (!panels[key]) return;
+      panels[key].classList.remove("open");
+      panels[key].hidden = true;
+      triggers[key].setAttribute("aria-expanded", "false");
+    });
+    backdrop.classList.remove("open");
+    backdrop.hidden = true;
+    openKey = null;
+  }
+  function openPanel(key) {
+    const panel = panels[key];
+    const trigger = triggers[key];
+    if (!panel || openKey === key) return;
+    hardClose();
+    openKey = key;
+    lastTrigger = trigger;
+    backdrop.hidden = false;
+    panel.hidden = false;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (openKey !== key) return;
+        backdrop.classList.add("open");
+        panel.classList.add("open");
+      });
+    });
+    trigger.setAttribute("aria-expanded", "true");
+    const closeBtn = $(".panel-close", panel);
+    if (closeBtn) closeBtn.focus({ preventScroll: true });
+  }
+  function closePanels(restoreFocus) {
+    if (!openKey) return;
+    const key = openKey;
+    openKey = null;
+    panels[key].classList.remove("open");
+    backdrop.classList.remove("open");
+    triggers[key].setAttribute("aria-expanded", "false");
+    if (restoreFocus && lastTrigger) lastTrigger.focus({ preventScroll: true });
+    closeTimer = setTimeout(() => {
+      if (openKey) return;
+      panels.notifications.hidden = true;
+      panels.account.hidden = true;
+      backdrop.hidden = true;
+      closeTimer = null;
+    }, 230);
+  }
+  Object.keys(triggers).forEach((key) => {
+    triggers[key].addEventListener("click", () => {
+      if (openKey === key) closePanels(true);
+      else openPanel(key);
+    });
+  });
+  backdrop.addEventListener("click", () => closePanels(true));
+  Object.keys(panels).forEach((key) => {
+    $$(".panel-close", panels[key]).forEach((btn) => btn.addEventListener("click", () => closePanels(true)));
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && openKey) closePanels(true);
+  });
+
+  /* ---------- Effet ripple sur les boutons ---------- */
+  document.addEventListener("pointerdown", (e) => {
+    if (reducedMotion.matches) return;
+    const target = e.target.closest(".btn-ripple");
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    const size = Math.max(rect.width, rect.height) * 2;
+    const ripple = document.createElement("span");
+    ripple.className = "ripple";
+    ripple.style.width = ripple.style.height = size + "px";
+    ripple.style.left = e.clientX - rect.left - size / 2 + "px";
+    ripple.style.top = e.clientY - rect.top - size / 2 + "px";
+    target.appendChild(ripple);
+    ripple.addEventListener("animationend", () => ripple.remove());
+  });
+
+  /* ---------- Démarrage : catalogue Music/ + titres ajoutés par l'utilisateur ---------- */
+  function startWith(localList) {
+    const local = (localList || []).filter((t) => t && t.file).sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+    tracks = local.concat(catalogTracks());
+    renderAll();
+  }
+  dbGetAll().then(startWith).catch(() => startWith([]));
+})();
