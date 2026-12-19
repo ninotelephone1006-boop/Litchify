@@ -435,12 +435,15 @@
     return '<span class="cover-ph" style="--h:' + hueFor(t.title + t.artist) + '">' + ICON_NOTE + "</span>";
   }
 
-  function trackRowHTML(t, listKey, removable) {
+  const EQ_HTML = '<span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>';
+
+  function trackRowHTML(t, listKey, removable, index) {
     const artistLine = esc(t.artist) + (t.duration ? " · " + fmtTime(t.duration) : "");
+    const delay = Math.min((index || 0) * 32, 320);
     return (
-      '<li class="track-row" data-id="' + t.id + '">' +
+      '<li class="track-row" data-id="' + t.id + '" style="--i:' + delay + 'ms">' +
         '<button class="track-main btn-ripple" type="button" data-play-id="' + t.id + '" data-list="' + listKey + '" aria-label="Lire ' + esc(t.title) + ' par ' + esc(t.artist) + '">' +
-          '<span class="track-thumb">' + coverInner(t) + "</span>" +
+          '<span class="track-thumb">' + coverInner(t) + EQ_HTML + "</span>" +
           '<span class="track-info">' +
             '<span class="track-title">' + esc(t.title) + "</span>" +
             '<span class="track-artist">' + artistLine + "</span>" +
@@ -454,9 +457,10 @@
     );
   }
 
-  function cardHTML(t) {
+  function cardHTML(t, index) {
+    const delay = Math.min((index || 0) * 60, 420);
     return (
-      '<article class="card">' +
+      '<article class="card" style="--i:' + delay + 'ms">' +
         '<div class="cover">' + coverInner(t) +
           '<button class="play play-btn btn-ripple" type="button" data-play-id="' + t.id + '" data-list="home-cards" data-title="' + esc(t.title) + '" aria-label="Lire ' + esc(t.title) + '">' + ICON_PLAY + "</button>" +
         "</div>" +
@@ -516,7 +520,7 @@
       if (homeCards) {
         homeCards.hidden = false;
         lists["home-cards"] = shown.map((t) => t.id);
-        homeCards.innerHTML = shown.map(cardHTML).join("");
+        homeCards.innerHTML = shown.map((t, i) => cardHTML(t, i)).join("");
       }
       if (homeForTitle) homeForTitle.textContent = "Derniers ajouts";
       if (homeSeeAll) homeSeeAll.hidden = false;
@@ -544,7 +548,7 @@
     if (homeRecentsEmpty) homeRecentsEmpty.hidden = true;
     homeRecentsEl.hidden = false;
     lists["home-recents"] = list.map((t) => t.id);
-    homeRecentsEl.innerHTML = list.map((t) => trackRowHTML(t, "home-recents", false)).join("");
+    homeRecentsEl.innerHTML = list.map((t, i) => trackRowHTML(t, "home-recents", false, i)).join("");
   }
 
   function renderGenres() {
@@ -588,7 +592,7 @@
         if (libraryEmpty) libraryEmpty.hidden = true;
         libraryList.hidden = false;
         lists["library"] = visible.map((t) => t.id);
-        libraryList.innerHTML = visible.map((t) => trackRowHTML(t, "library", true)).join("");
+        libraryList.innerHTML = visible.map((t, i) => trackRowHTML(t, "library", true, i)).join("");
       } else {
         if (libraryEmpty) libraryEmpty.hidden = false;
         libraryList.hidden = true;
@@ -661,7 +665,7 @@
       if (resultsEl) {
         resultsEl.hidden = false;
         lists["search"] = res.map((t) => t.id);
-        resultsEl.innerHTML = res.map((t) => trackRowHTML(t, "search", false)).join("");
+        resultsEl.innerHTML = res.map((t, i) => trackRowHTML(t, "search", false, i)).join("");
       }
       if (emptyEl) emptyEl.hidden = true;
       updatePlayButtons();
@@ -836,6 +840,18 @@
     return currentId ? tracks.find((t) => t.id === currentId) || null : null;
   }
 
+  /* Teinte dynamique (pochette ou titre) pour les halos et fonds du lecteur */
+  function setTint(el, t, withCover) {
+    if (!el || !t) return;
+    const h = hueFor(t.title + t.artist);
+    el.style.setProperty("--tint-h", String(h));
+    if (withCover) {
+      const url = coverUrl(t);
+      if (url) el.style.setProperty("--cover", 'url("' + url.replace(/"/g, '%22') + '")');
+      else el.style.removeProperty("--cover");
+    }
+  }
+
   function updatePlayButtons() {
     const playing = currentId && !audio.paused;
     $$(".play-btn[data-play-id]").forEach((btn) => {
@@ -852,6 +868,12 @@
       const id = row.dataset.id;
       row.classList.toggle("is-current", id === currentId);
       row.classList.toggle("is-playing", id === currentId && playing);
+    });
+    $$(".card").forEach((card) => {
+      const btn = card.querySelector(".play-btn[data-play-id]");
+      const on = !!btn && btn.dataset.playId === currentId;
+      card.classList.toggle("is-current", on);
+      card.classList.toggle("is-playing", on && playing);
     });
     updatePlayerOverlay();
   }
@@ -897,6 +919,7 @@
       if (playerCover) playerCover.innerHTML = coverInner(t);
       if (playerTitle) playerTitle.textContent = t.title;
       if (playerArtist) playerArtist.textContent = t.artist;
+      setTint(playerSheet || playerOverlay, t, true);
     }
     if (playerToggle) {
       const playing = !audio.paused;
@@ -1143,6 +1166,7 @@
       if (mpThumb) mpThumb.innerHTML = coverInner(t);
       if (mpTitle) mpTitle.textContent = t.title;
       if (mpArtist) mpArtist.textContent = t.artist;
+      setTint(miniPlayer, t, false);
     }
     const playing = !audio.paused;
     if (mpToggle) {
